@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Backup password masking, `0700`/`0600` permissions, rollback-safe restore, and removal of the duplicate supervisor backup scheduler.
 
 ### Security
-- Pinned the base image by tag and digest in both build stages, pinned `rcon-cli` 1.10.0 with SHA-256 verification, removed passwordless `steam` sudo, kept `/app` root-owned, and passed a minimal environment to the game-server child process.
+- Pinned the base image by tag and digest in both build stages, pinned `rcon-cli` 1.7.7 with SHA-256 verification (1.10.0 hangs against Palworld 1.0.5; 1.7.7 keeps RCON and the healthcheck healthy), removed passwordless `steam` sudo, kept `/app` root-owned, and passed a minimal environment to the game-server child process.
 - Masked `AdminPassword` and `ServerPassword` in backup archives and injected current passwords only during restore.
 
 ## [1.1.9] - 2026-09-08

@@ -29,10 +29,10 @@ RUN python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir -r requirements.txt && \
     /opt/venv/bin/python -c "import yaml, aiohttp, structlog"
 
-# Download rcon-cli in builder stage (pinned 1.10.0 + sha256; avoids curl/wget in runtime)
-ARG RCON_CLI_SHA256=7005f21fc2a0ca05247ec7851fdaa17ad1442d5188e5d5b8cd5aaf7e545b9591
+# Download rcon-cli in builder stage (pinned 1.7.7 + sha256; avoids curl/wget in runtime)
+ARG RCON_CLI_SHA256=05648eb1b2f6bd7b331776baee9e791fb3a938b343fa35e89b663b5527eabe27
 RUN curl -fsSL -o /tmp/rcon-cli.tar.gz \
-        "https://github.com/itzg/rcon-cli/releases/download/1.10.0/rcon-cli_1.10.0_linux_arm64.tar.gz" && \
+        "https://github.com/itzg/rcon-cli/releases/download/1.7.7/rcon-cli_1.7.7_linux_arm64.tar.gz" && \
     echo "${RCON_CLI_SHA256}  /tmp/rcon-cli.tar.gz" | sha256sum -c - && \
     cd /tmp && \
     tar -xzf rcon-cli.tar.gz rcon-cli && \

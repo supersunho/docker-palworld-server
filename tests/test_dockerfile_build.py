@@ -7,7 +7,7 @@ BASE_IMAGE = (
     "supersunho/steamcmd-arm64:latest@"
     "sha256:cb079c6104a9b1f07c86e283fb3111e78490e30e11142619a3d4bfc6ea21d7b5"
 )
-RCON_CLI_SHA256 = "7005f21fc2a0ca05247ec7851fdaa17ad1442d5188e5d5b8cd5aaf7e545b9591"
+RCON_CLI_SHA256 = "05648eb1b2f6bd7b331776baee9e791fb3a938b343fa35e89b663b5527eabe27"
 
 
 def _dockerfile() -> str:
@@ -132,9 +132,10 @@ def test_rcon_cli_pinned_version_and_sha256():
     builder = _builder_stage(_dockerfile())
 
     assert (
-        "https://github.com/itzg/rcon-cli/releases/download/1.10.0/"
-        "rcon-cli_1.10.0_linux_arm64.tar.gz"
+        "https://github.com/itzg/rcon-cli/releases/download/1.7.7/"
+        "rcon-cli_1.7.7_linux_arm64.tar.gz"
     ) in builder
+    assert "1.10.0" not in builder
     assert f"ARG RCON_CLI_SHA256={RCON_CLI_SHA256}" in builder
     assert "sha256sum -c" in builder
     assert builder.index("ARG RCON_CLI_SHA256=") < builder.index("sha256sum -c")
