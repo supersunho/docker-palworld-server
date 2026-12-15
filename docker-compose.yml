@@ -1,6 +1,6 @@
 services:
     palworld-server:
-        image: ${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.10}
+        image: ${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}
         container_name: palworld-server
         hostname: palworld-server
         restart: unless-stopped

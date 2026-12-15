@@ -2,8 +2,8 @@ apiVersion: v2
 name: palworld-server
 description: Palworld Dedicated Server with FEX emulation for ARM64
 type: application
-version: 1.1.10
-appVersion: "1.1.10"
+version: 1.1.11
+appVersion: "1.1.11"
 home: https://github.com/supersunho/docker-palworld-server
 sources:
   - https://github.com/supersunho/docker-palworld-server

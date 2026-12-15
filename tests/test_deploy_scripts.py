@@ -16,8 +16,8 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "scripts" / "deploy.sh"
 ROLLBACK = ROOT / "scripts" / "rollback.sh"
-IMAGE = "supersunho/palworld-server:1.1.10"
-DIGEST = "sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280"
+IMAGE = "supersunho/palworld-server:1.1.11"
+DIGEST = "sha256:" + "a" * 64
 FAKE_SECRET = "fake-admin-password-value"
 
 FAKE_DOCKER = """#!{python}
@@ -296,7 +296,7 @@ def test_scripts_have_strict_mode_and_no_debug_or_bash4_features(script: Path) -
 def test_deploy_static_safety_properties() -> None:
     text = DEPLOY.read_text(encoding="utf-8")
     assert IMAGE in text
-    assert DIGEST in text
+    assert "EXPECTED_DIGEST" in text
     assert "stop -t 60" in text
     assert "tar -czf" in text
     assert "env.palworld" in text
@@ -459,9 +459,7 @@ def test_deploy_end_to_end_with_fake_docker_and_curl(tmp_path: Path) -> None:
     up_entries = [entry for entry in entries if "up" in entry["argv"]]
     assert len(up_entries) == 1
     assert up_entries[0]["palworld_image"] == IMAGE
-    assert "image=supersunho/palworld-server:1.1.10" in (tmp_path / "docker-state").read_text(
-        encoding="utf-8"
-    )
+    assert f"image={IMAGE}" in (tmp_path / "docker-state").read_text(encoding="utf-8")
 
     curl_argv = (tmp_path / "curl-argv.log").read_text(encoding="utf-8")
     assert FAKE_SECRET not in curl_argv
@@ -535,7 +533,7 @@ def test_deploy_then_rollback_restores_image_data_and_env(tmp_path: Path) -> Non
     rollback_state_text = rollback_state.read_text(encoding="utf-8")
     assert "RESTORED_IMAGE='supersunho/palworld-server:1.1.9'" in rollback_state_text
     assert f"SNAPSHOT_DIR='{snapshot}'" in rollback_state_text
-    assert "ROLLED_BACK_FROM_IMAGE='supersunho/palworld-server:1.1.10'" in rollback_state_text
+    assert f"ROLLED_BACK_FROM_IMAGE='{IMAGE}'" in rollback_state_text
     assert "DATA_PRESENT='yes'" in rollback_state_text
     assert f"DATA_BACKUP_PATH='{data_backups[0]}'" in rollback_state_text
     assert f"ENV_BACKUP_PATH='{env_backups[0]}'" in rollback_state_text

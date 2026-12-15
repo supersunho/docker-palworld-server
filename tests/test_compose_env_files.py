@@ -114,12 +114,12 @@ def test_compose_has_no_top_level_version() -> None:
     assert "version" not in compose
 
 
-def test_compose_image_defaults_to_1_1_10_and_is_overridable() -> None:
+def test_compose_image_defaults_to_1_1_11_and_is_overridable() -> None:
     compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
 
     palworld = compose["services"]["palworld-server"]
 
-    assert palworld["image"] == "${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.10}"
+    assert palworld["image"] == "${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}"
 
 
 def test_compose_sets_60s_stop_grace_period() -> None:
@@ -140,7 +140,7 @@ def test_compose_config_resolves_default_and_overridden_image(tmp_path: Path) ->
     default_result = run_compose_config(tmp_path)
     assert default_result.returncode == 0, default_result.stderr
     default_service = json.loads(default_result.stdout)["services"]["palworld-server"]
-    assert default_service["image"] == "supersunho/palworld-server:1.1.10"
+    assert default_service["image"] == "supersunho/palworld-server:1.1.11"
     assert default_service["stop_grace_period"] in {"60s", "1m0s"}
 
     override_result = run_compose_config(tmp_path, image="supersunho/palworld-server:1.1.9")

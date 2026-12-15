@@ -6,7 +6,7 @@ replicaCount: 1
 
 image:
   repository: supersunho/palworld-server
-  tag: 1.1.10
+  tag: 1.1.11
   pullPolicy: Always
 
 # Server configuration

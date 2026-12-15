@@ -7,13 +7,13 @@ on this Mac's Docker host and for a remote Docker host accessed over SSH.
 
 ## Overview
 
-The default Compose image is pinned to the published `1.1.10` release:
+The default Compose image is pinned to the `1.1.11` release:
 
-- Image: `supersunho/palworld-server:1.1.10`
-- Docker Hub digest:
-  `sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280`
+- Image: `supersunho/palworld-server:1.1.11`
+- Docker Hub digest: published in the `1.1.11` GitHub Release `digest.txt`
+  (set `EXPECTED_DIGEST` to that value for digest verification)
 - Compose image reference:
-  `${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.10}`
+  `${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}`
 
 `PALWORLD_IMAGE` overrides the image without editing `docker-compose.yml`. For
 example, start the previous release with
@@ -49,7 +49,7 @@ Local rehearsal uses this Mac's Docker host and the repository checkout:
    `PALWORLD_IMAGE=supersunho/palworld-server:1.1.9 docker compose --env-file
    .env.palworld up -d --force-recreate`.
 3. Run `scripts/deploy.sh` from the repository root. It snapshots the existing
-   `palworld_data` and `.env.palworld`, pulls and verifies `1.1.10`, recreates
+   `palworld_data` and `.env.palworld`, pulls the `1.1.11` image (set `EXPECTED_DIGEST` to the published digest to verify it), recreates
    the container, and verifies health and REST.
 4. Run `scripts/rollback.sh --yes` to restore `1.1.9` and the pre-deploy data
    snapshot.
@@ -182,27 +182,26 @@ shrink the installed game files much.
 ### Image digest verification
 
 `scripts/deploy.sh` pulls the target image and verifies that its `RepoDigests`
-contain the expected digest. The default expected digest is the published
-`1.1.10` digest:
-
-```text
-sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280
-```
+contain the expected digest. The default `EXPECTED_DIGEST` is empty until the
+published `1.1.11` digest is pinned; set it to the digest shown in the `1.1.11`
+GitHub Release `digest.txt` before deploying a published release. The previous
+`1.1.10` release digest was
+`sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280`
+(used by the historical `1.1.10` rehearsal below).
 
 To check manually before a deploy:
 
 ```bash
-docker pull supersunho/palworld-server:1.1.10
+docker pull supersunho/palworld-server:1.1.11
 docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-  supersunho/palworld-server:1.1.10
+  supersunho/palworld-server:1.1.11
 ```
 
-The output must include
-`supersunho/palworld-server@sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280`.
-Override `PALWORLD_IMAGE` for another tag and set `EXPECTED_DIGEST` to that
-release's digest. Setting `EXPECTED_DIGEST=""` skips digest verification; use
-it only intentionally for local or test images, never to bypass a mismatch for
-a published release.
+The output must include `supersunho/palworld-server@` followed by the `1.1.11`
+digest from `digest.txt`. Override `PALWORLD_IMAGE` for another tag and set
+`EXPECTED_DIGEST` to that release's digest. Setting `EXPECTED_DIGEST=""` skips
+digest verification; use it only intentionally for local or test images, never
+to bypass a mismatch for a published release.
 
 ## Pre-deploy snapshot
 
@@ -272,11 +271,11 @@ docker compose --env-file .env.palworld up -d palworld-server
 The restore CLI validates archive paths, rejects links and special entries,
 stages extraction with rollback recovery, restores `SaveGames/` and `Config/`,
 and injects the current `AdminPassword` and `ServerPassword` from `.env.palworld`
-into the restored `PalWorldSettings.ini` (mode `0600`). The published `1.1.10`
-image predates the `create` subcommand; `create` is available in builds from
-this source for the next patch. Do not make `palworld-backup create` a
-prerequisite for deploying `1.1.10` (for rehearsal on the published image, use
-the image's backup manager directly and verify `palworld-backup restore`).
+into the restored `PalWorldSettings.ini` (mode `0600`). The published `1.1.11`
+image includes the `create` subcommand; the `1.1.10` image predates it. Do not
+make `palworld-backup create` a prerequisite for deploying `1.1.10` (for
+rehearsal on that image, use the image's backup manager directly and verify
+`palworld-backup restore`).
 
 ## Deploy and verification
 
@@ -294,8 +293,8 @@ bash scripts/deploy.sh
 | `COMPOSE_FILE` | `<repo>/docker-compose.yml` | Compose file to use. |
 | `DATA_DIR` | `<repo>/palworld_data` | Host data directory to snapshot and restore. |
 | `BACKUP_ROOT` | `${HOME}/.palworld-deploy` | Root for `snapshots/` and `state/`. |
-| `PALWORLD_IMAGE` | `supersunho/palworld-server:1.1.10` | Target image; exported to Compose. |
-| `EXPECTED_DIGEST` | `sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280` | Required image `RepoDigest`; empty skips verification. |
+| `PALWORLD_IMAGE` | `supersunho/palworld-server:1.1.11` | Target image; exported to Compose. |
+| `EXPECTED_DIGEST` | *(empty)* | Required image `RepoDigest`; empty skips verification. Set to the published `1.1.11` digest from `digest.txt`. |
 | `HEALTH_TIMEOUT` | `600` | Seconds to wait for Docker health `healthy`. |
 | `CONTAINER_NAME` | `palworld-server` | Container name. |
 | `REST_API_PORT` | from `ENV_FILE`, else `8212` | REST API port for `/v1/api/info` verification. |
@@ -439,7 +438,7 @@ locally built image with no `RepoDigest`, a registry mirror, or an overridden
 `PALWORLD_IMAGE` without a matching `EXPECTED_DIGEST`. Verify the release
 digest from the release metadata, pull the exact tag, and check
 `docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' <image>`.
-Do not rebuild or re-tag the published `1.1.10` image. Only clear
+Do not rebuild or re-tag the published `1.1.11` image. Only clear
 `EXPECTED_DIGEST` for an intentional local/test image.
 
 ### Health timeout or unhealthy container
@@ -505,8 +504,8 @@ Both commands exit non-zero with a `Backup create failed:` or
   data directory exists, disk space is available, and password masking can read
   and write every `PalWorldSettings.ini`. Check the command output and
   `docker compose logs`. The published `1.1.10` image does not include the
-  `create` subcommand; use a build that includes it or invoke the image's backup
-  manager directly for rehearsal.
+  `create` subcommand; `1.1.11` includes it. For `1.1.10`, use a build that
+  includes it or invoke the image's backup manager directly.
 - `restore`: verify the archive path exists inside the container
   (`/home/steam/backups/<archive>.tar.gz`), stop the server first, and confirm
   the archive is a valid `.tar`/`.tar.gz` produced by the backup manager. The
@@ -543,6 +542,8 @@ needs free space for the restored directory. Prune old snapshots only after the
 deployment is confirmed and manual recovery is no longer needed.
 
 ## Rehearsal 1.1.10
+
+This is the historical record of the 1.1.10 release rehearsal; the current default image is 1.1.11.
 
 Performed on 2026-12-15 on the local Apple Silicon Mac Docker host: macOS
 27.2.1 (arm64), Docker 29.9.3, Docker Compose v5.7.0. The rehearsal used an

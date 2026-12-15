@@ -3,7 +3,7 @@ Palworld Dedicated Server Management System
 Main package initialization
 """
 
-__version__ = "1.1.10"
+__version__ = "1.1.11"
 __author__ = "supersunho"
 
 from .config_loader import get_config, PalworldConfig

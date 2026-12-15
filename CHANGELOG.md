@@ -5,14 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.11] - 2026-12-15
 
 ### Added
-- `palworld-backup create [--name <prefix>]` one-shot manual backup CLI with password masking and `0700`/`0600` permissions.
+- `palworld-backup create [--name <prefix>]` one-shot manual backup CLI with password masking and `0700`/`0600` permissions (included in the published `1.1.11` image; the `1.1.10` image predates it).
 - `scripts/deploy.sh` host deploy script with preflight checks, image digest verification, graceful stop, pre-deploy snapshot of `palworld_data` and `.env.palworld`, health/REST verification, and a secret-free summary.
 - `scripts/rollback.sh` host rollback script that restores the previous image and pre-deploy snapshot, preserves current data/env aside, verifies health/REST, and records rollback state.
 - `docs/deployment.md` operator runbook covering local and remote SSH deployment, snapshots, rollback, secrets and permissions, Discord notifications, troubleshooting, and the `1.1.10` rehearsal.
-- Compose image override via `${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.10}` so the image tag can be selected without editing `docker-compose.yml`.
+- Compose image override via `${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}` so the image tag can be selected without editing `docker-compose.yml`.
 
 ### Changed
 - Added `stop_grace_period: 60s` to `docker-compose.yml` for graceful shutdown before Docker forces termination.
