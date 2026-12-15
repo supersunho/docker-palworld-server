@@ -3,7 +3,7 @@
 # ============================================================
 # Stage 1: Builder — compile/build dependencies only
 # ============================================================
-FROM supersunho/steamcmd-arm64:latest AS builder
+FROM supersunho/steamcmd-arm64:latest@sha256:cb079c6104a9b1f07c86e283fb3111e78490e30e11142619a3d4bfc6ea21d7b5 AS builder
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
@@ -18,6 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libyaml-dev \
     curl \
     ca-certificates \
+    jq \
     && rm -rf /var/lib/apt/lists/*
 
 # Create virtual environment and install Python dependencies
@@ -28,25 +29,18 @@ RUN python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir -r requirements.txt && \
     /opt/venv/bin/python -c "import yaml, aiohttp, structlog"
 
-# Download rcon-cli in builder stage (avoids curl/wget in runtime)
-RUN DOWNLOAD_URL=$(curl -s https://api.github.com/repos/itzg/rcon-cli/releases/latest | \
-                   jq -r '.assets[] | select(.name | contains("linux_arm64.tar.gz")) | .browser_download_url') && \
-    if [ -z "$DOWNLOAD_URL" ]; then \
-        exit 1; \
-    fi && \
-    curl -L "$DOWNLOAD_URL" -o /tmp/rcon-cli.tar.gz && \
+# Download rcon-cli in builder stage (pinned 1.10.0 + sha256; avoids curl/wget in runtime)
+ARG RCON_CLI_SHA256=7005f21fc2a0ca05247ec7851fdaa17ad1442d5188e5d5b8cd5aaf7e545b9591
+RUN curl -fsSL -o /tmp/rcon-cli.tar.gz \
+        "https://github.com/itzg/rcon-cli/releases/download/1.10.0/rcon-cli_1.10.0_linux_arm64.tar.gz" && \
+    echo "${RCON_CLI_SHA256}  /tmp/rcon-cli.tar.gz" | sha256sum -c - && \
     cd /tmp && \
-    tar -xzf rcon-cli.tar.gz && \
-    if [ -f rcon-cli ]; then \
-        chmod +x rcon-cli && mv rcon-cli /usr/local/bin/rcon-cli; \
-    else \
-        find . -name "rcon-cli" -type f -exec chmod +x {} \; && \
-        find . -name "rcon-cli" -type f -exec mv {} /usr/local/bin/rcon-cli \; ; \
-    fi && \
+    tar -xzf rcon-cli.tar.gz rcon-cli && \
+    chmod +x rcon-cli && mv rcon-cli /usr/local/bin/rcon-cli && \
     rm -rf /tmp/rcon-cli* /tmp/LICENSE /tmp/README.md
 
 # Build project wheel for console scripts (palworld-backup, palworld-health, etc.)
-COPY pyproject.toml ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
 COPY config/ ./config/
 COPY scripts/ ./scripts/
@@ -64,13 +58,13 @@ RUN rm -rf /tmp/rcon-cli* /tmp/LICENSE /tmp/README.md /tmp/*.tar.gz \
 # ============================================================
 # Stage 2: Runtime — minimal production image
 # ============================================================
-FROM supersunho/steamcmd-arm64:latest
+FROM supersunho/steamcmd-arm64:latest@sha256:cb079c6104a9b1f07c86e283fb3111e78490e30e11142619a3d4bfc6ea21d7b5
 
 LABEL maintainer="supersunho" \
       version="1.1.3" \
       description="Palworld Dedicated Server with FEX emulation for ARM64" \
       architecture="arm64" \
-      base-image="supersunho/steamcmd-arm64:latest"
+      base-image="supersunho/steamcmd-arm64:latest@sha256:cb079c6104a9b1f07c86e283fb3111e78490e30e11142619a3d4bfc6ea21d7b5"
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
@@ -90,6 +84,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gosu \
     && apt-get purge -y --auto-remove curl wget \
     && rm -rf /var/lib/apt/lists/*
+
+# Remove passwordless sudo for steam inherited from the base image.
+# Keep /etc/sudoers.d/fex (used by FEX) untouched.
+RUN rm -f /etc/sudoers.d/steam && \
+    gpasswd -d steam sudo
 
 # Copy Python virtual environment from builder stage
 COPY --from=builder /opt/venv /opt/venv
@@ -148,11 +147,14 @@ COPY --chmod=755 scripts/healthcheck.py /usr/local/bin/healthcheck
 # Verify: config loading + Python package imports + console scripts
 RUN python -c "from src.config_loader import get_config; get_config()" && \
     python -c "import yaml, aiohttp, structlog; yaml.safe_load(open('config/default.yaml'))" && \
-    python -c "from importlib.metadata import entry_points; eps = entry_points(group='console_scripts'); print([e.name for e in eps if 'palworld' in e.name])"
+    python -c "from importlib.metadata import entry_points; eps = entry_points(group='console_scripts'); print([e.name for e in eps if 'palworld' in e.name])" && \
+    cd /tmp && /opt/venv/bin/python -c "from src.config_loader import get_config; cfg = get_config(); print('installed wheel config OK:', cfg.server.port, cfg.server.max_players)" && \
+    /opt/venv/bin/palworld-backup restore --help > /dev/null
 
-RUN chown -R steam:steam \
-    /app \
-    /home/steam && \
+# /app stays root-owned and is not writable by steam; only steam's home
+# directories are owned by steam. PYTHONDONTWRITEBYTECODE=1 avoids writes
+# into /app/src when the server runs as steam.
+RUN chown -R steam:steam /home/steam && \
     chmod +x /entrypoint.sh /usr/local/bin/healthcheck && \
     chmod 755 /home/steam/palworld_server \
     /home/steam/backups \

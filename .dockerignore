@@ -3,10 +3,10 @@
 .gitignore
 .gitattributes
 
-# Documentation
-README.md
+# Documentation (README.md is required for setuptools wheel metadata)
 docs/
 *.md
+!README.md
 
 # Development files
 .env
@@ -18,9 +18,12 @@ docs/
 *~
 
 # Testing
-# tests/
+tests/
 .pytest_cache/
 .coverage
+.coverage.*
+htmlcov/
+coverage_html/
 .tox/
 
 # Python artifacts
@@ -44,17 +47,45 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+*.whl
 
 # Virtual environments
+.venv/
 venv/
 env/
 ENV/
 
-# IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+
+# Sense and planning artifacts
+.sense/
+.planning/
+
+# Helm charts and CI configuration
+charts/
+.github/
+.gitlab-ci.yml
+
+# Docker dev files
+Dockerfile.dev
+docker-compose.dev.yml
+docker-compose.monitoring.yml
+
+# Data directories
+data/
+backups/
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.temp
+temp/
+tmp/
 
 # OS generated files
 .DS_Store
@@ -64,26 +95,3 @@ ENV/
 .Trashes
 ehthumbs.db
 Thumbs.db
-
-# Temporary files
-*.tmp
-*.temp
-temp/
-tmp/
-
-# Logs
-*.log
-logs/
-
-# Docker
-Dockerfile.dev
-docker-compose.dev.yml
-docker-compose.monitoring.yml
-
-# CI/CD
-.github/
-.gitlab-ci.yml
-
-# Data directories
-data/
-backups/
