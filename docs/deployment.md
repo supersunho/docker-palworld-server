@@ -10,8 +10,8 @@ on this Mac's Docker host and for a remote Docker host accessed over SSH.
 The default Compose image is pinned to the `1.1.11` release:
 
 - Image: `supersunho/palworld-server:1.1.11`
-- Docker Hub digest: published in the `1.1.11` GitHub Release `digest.txt`
-  (set `EXPECTED_DIGEST` to that value for digest verification)
+- Docker Hub digest:
+  `sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8`
 - Compose image reference:
   `${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}`
 
@@ -49,7 +49,7 @@ Local rehearsal uses this Mac's Docker host and the repository checkout:
    `PALWORLD_IMAGE=supersunho/palworld-server:1.1.9 docker compose --env-file
    .env.palworld up -d --force-recreate`.
 3. Run `scripts/deploy.sh` from the repository root. It snapshots the existing
-   `palworld_data` and `.env.palworld`, pulls the `1.1.11` image (set `EXPECTED_DIGEST` to the published digest to verify it), recreates
+   `palworld_data` and `.env.palworld`, pulls and verifies `1.1.11`, recreates
    the container, and verifies health and REST.
 4. Run `scripts/rollback.sh --yes` to restore `1.1.9` and the pre-deploy data
    snapshot.
@@ -182,10 +182,14 @@ shrink the installed game files much.
 ### Image digest verification
 
 `scripts/deploy.sh` pulls the target image and verifies that its `RepoDigests`
-contain the expected digest. The default `EXPECTED_DIGEST` is empty until the
-published `1.1.11` digest is pinned; set it to the digest shown in the `1.1.11`
-GitHub Release `digest.txt` before deploying a published release. The previous
-`1.1.10` release digest was
+contain the expected digest. The default expected digest is the published
+`1.1.11` digest:
+
+```text
+sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8
+```
+
+The previous `1.1.10` release digest was
 `sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280`
 (used by the historical `1.1.10` rehearsal below).
 
@@ -197,11 +201,11 @@ docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
   supersunho/palworld-server:1.1.11
 ```
 
-The output must include `supersunho/palworld-server@` followed by the `1.1.11`
-digest from `digest.txt`. Override `PALWORLD_IMAGE` for another tag and set
-`EXPECTED_DIGEST` to that release's digest. Setting `EXPECTED_DIGEST=""` skips
-digest verification; use it only intentionally for local or test images, never
-to bypass a mismatch for a published release.
+The output must include
+`supersunho/palworld-server@sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8`. Override `PALWORLD_IMAGE` for another tag
+and set `EXPECTED_DIGEST` to that release's digest. Setting
+`EXPECTED_DIGEST=""` skips digest verification; use it only intentionally for
+local or test images, never to bypass a mismatch for a published release.
 
 ## Pre-deploy snapshot
 
@@ -294,7 +298,7 @@ bash scripts/deploy.sh
 | `DATA_DIR` | `<repo>/palworld_data` | Host data directory to snapshot and restore. |
 | `BACKUP_ROOT` | `${HOME}/.palworld-deploy` | Root for `snapshots/` and `state/`. |
 | `PALWORLD_IMAGE` | `supersunho/palworld-server:1.1.11` | Target image; exported to Compose. |
-| `EXPECTED_DIGEST` | *(empty)* | Required image `RepoDigest`; empty skips verification. Set to the published `1.1.11` digest from `digest.txt`. |
+| `EXPECTED_DIGEST` | `sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8` | Required image `RepoDigest`; empty skips verification. |
 | `HEALTH_TIMEOUT` | `600` | Seconds to wait for Docker health `healthy`. |
 | `CONTAINER_NAME` | `palworld-server` | Container name. |
 | `REST_API_PORT` | from `ENV_FILE`, else `8212` | REST API port for `/v1/api/info` verification. |

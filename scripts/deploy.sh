@@ -22,7 +22,7 @@ Environment overrides:
   BACKUP_ROOT       Snapshot/state root (default: ${HOME}/.palworld-deploy)
   PALWORLD_IMAGE    Target image (default: supersunho/palworld-server:1.1.11)
   EXPECTED_DIGEST   Expected RepoDigest; set to empty to skip verification
-                    (default: empty; set to the published 1.1.11 RepoDigest)
+                    (default: sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8)
   HEALTH_TIMEOUT    Seconds to wait for healthy status (default: 600)
   CONTAINER_NAME    Container name (default: palworld-server)
   REST_API_PORT     REST API port read from ENV_FILE (default: 8212)
@@ -54,7 +54,7 @@ COMPOSE_FILE="${COMPOSE_FILE:-${REPO_ROOT}/docker-compose.yml}"
 DATA_DIR="${DATA_DIR:-${REPO_ROOT}/palworld_data}"
 BACKUP_ROOT="${BACKUP_ROOT:-${HOME}/.palworld-deploy}"
 PALWORLD_IMAGE="${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}"
-EXPECTED_DIGEST="${EXPECTED_DIGEST-}"
+EXPECTED_DIGEST="${EXPECTED_DIGEST-sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-600}"
 CONTAINER_NAME="${CONTAINER_NAME:-palworld-server}"
 
