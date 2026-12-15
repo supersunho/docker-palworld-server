@@ -544,27 +544,161 @@ deployment is confirmed and manual recovery is no longer needed.
 
 ## Rehearsal 1.1.10
 
-Rehearsal scope: `1.1.9` baseline → `1.1.10` upgrade → rollback to `1.1.9`.
-The rehearsal is performed on this Mac's Docker host using the published
-`supersunho/palworld-server:1.1.10` image (digest
-`sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280`)
-and the `1.1.9` baseline image.
+Performed on 2026-12-15 on the local Apple Silicon Mac Docker host: macOS
+27.2.1 (arm64), Docker 29.9.3, Docker Compose v5.7.0. The rehearsal used an
+isolated workspace `/tmp/palworld-deploy-rehearsal` containing copies of
+`docker-compose.yml`, `scripts/deploy.sh`, `scripts/rollback.sh`, and
+`.env.palworld` (mode `0600`), with
+`BACKUP_ROOT=/tmp/palworld-deploy-rehearsal/backups` so data, snapshots,
+backups, and logs stayed under `/tmp` and the repository stayed clean. The
+real repository `.env.palworld` was not modified (mode `0600`, checksum
+unchanged); Discord notifications remained enabled per the approved plan.
 
-Planned sequence (evidence to be recorded by the rehearsal unit):
+Images pulled from Docker Hub and verified with `docker image inspect`:
 
-1. Start `1.1.9` baseline and verify Docker health and REST `/v1/api/info`.
-2. Run `scripts/deploy.sh` to snapshot `palworld_data` and `.env.palworld`,
-   pull and verify the `1.1.10` digest, start `1.1.10`, and verify health and
-   REST HTTP 200. Real Discord notifications stay enabled.
-3. On `1.1.10`, verify the image's backup manager produces an app backup
-   archive and verify `palworld-backup restore` restores it (the published
-   `1.1.10` image predates `palworld-backup create`; `create` is verified by
-   unit tests/source for the next patch).
-4. Run `scripts/rollback.sh --yes` to restore `1.1.9` plus the pre-deploy
-   snapshot; verify health and REST.
-5. Clean up the container and temporary rehearsal data, retaining logs and
-   evidence only.
+| Image | RepoDigest | Pull time |
+|---|---|---:|
+| `supersunho/palworld-server:1.1.9` | `sha256:174b01435813b39bd5bb428243bac93054623cb7154db9ee91e9099325e59d43` | 18 s |
+| `supersunho/palworld-server:1.1.10` | `sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280` (matches expected release digest) | 20 s |
 
-Evidence: pending — to be recorded by the rehearsal unit (commands, exit
-codes, image digests, health/REST results, backup/restore results, rollback
-result, and cleanup confirmation).
+### 1. Baseline 1.1.9 deploy
+
+Command (from `/tmp/palworld-deploy-rehearsal`):
+
+```bash
+PALWORLD_IMAGE=supersunho/palworld-server:1.1.9 EXPECTED_DIGEST= \
+  HEALTH_TIMEOUT=1200 BACKUP_ROOT=/tmp/palworld-deploy-rehearsal/backups \
+  ./scripts/deploy.sh
+```
+
+Result: exit code `0` in `493 s` (including the initial SteamCMD download of
+~4.9 GB because `UPDATE_ON_START=true`), deploy ID `20261215T064944Z`.
+Container image was `supersunho/palworld-server:1.1.9`, Docker health
+`healthy`, and REST `/v1/api/info` returned HTTP `200`. The state file
+`/tmp/palworld-deploy-rehearsal/backups/state/last-deploy.env` (mode `0600`)
+contained keys `DEPLOY_ID`, `PREVIOUS_IMAGE`, `PREVIOUS_CONTAINER_EXISTED`,
+`SNAPSHOT_DIR`, `DATA_PRESENT`, `TARGET_IMAGE`, `TARGET_DIGEST`, `ENV_FILE`,
+and `DATA_DIR`; it recorded `DATA_PRESENT=no` and `PREVIOUS_IMAGE=''` (empty
+baseline). The snapshot directory had mode `0700` and contained only the
+`env.palworld` copy (mode `0600`, 14,928 bytes); no data archive was created.
+
+### 2. Upgrade to 1.1.10
+
+Command (from `/tmp/palworld-deploy-rehearsal`):
+
+```bash
+HEALTH_TIMEOUT=1200 BACKUP_ROOT=/tmp/palworld-deploy-rehearsal/backups \
+  ./scripts/deploy.sh
+```
+
+Result: exit code `0` in `198 s`, deploy ID `20261215T065812Z`. The script
+verified the `1.1.10` image digest
+(`sha256:6d7a93b33d1ba7579093c6e10d37dc2cb977b270fe0c258eec71375b3c1ae280`)
+before starting. The pre-deploy snapshot directory
+`/tmp/palworld-deploy-rehearsal/backups/snapshots/20261215T065812Z` had mode
+`0700`; it contained `palworld_data.tar.gz` (mode `0600`, 4,561,898,537 bytes)
+and `env.palworld` (mode `0600`, 14,928 bytes). The state file (mode `0600`)
+recorded `PREVIOUS_IMAGE='supersunho/palworld-server:1.1.9'`,
+`DATA_PRESENT='yes'`, and `TARGET_IMAGE='supersunho/palworld-server:1.1.10'`.
+Container image was `supersunho/palworld-server:1.1.10`, Docker health
+`healthy`, and REST `/v1/api/info` returned HTTP `200`.
+
+### 3. App backup and restore on 1.1.10
+
+The published `1.1.10` image predates the `palworld-backup create`
+subcommand, so the rehearsal invoked the image's internal backup manager
+directly inside the running container:
+
+```bash
+docker exec -u steam palworld-server python3 -c 'import asyncio, json; from src.config_loader import get_config; from src.backup.backup_manager import EnhancedBackupManager; r = asyncio.run(EnhancedBackupManager(get_config()).create_backup(name="rehearsal", backup_type="manual")); print(json.dumps({k: r.get(k) for k in ("success","filename","size_bytes","duration_seconds","error")}))'
+```
+
+Result: exit code `0`, manager duration `0.15 s`; archive
+`rehearsal_20261215_160141.tar.gz` (9,139 bytes, mode `0600`) was created in
+the mounted `palworld_backups` directory (mode `0700`). The archive contained
+96 members under `Config/` and `SaveGames/`, including two
+`PalWorldSettings.ini` members. In both, `AdminPassword` and `ServerPassword`
+were replaced with `"__MASKED_PASSWORD__"`; no plaintext passwords were
+present.
+
+The server was stopped gracefully:
+
+```bash
+docker compose --env-file .env.palworld -f docker-compose.yml stop -t 60 palworld-server
+```
+
+Exit code `0` in `35 s`. The archive was restored with the published
+`palworld-backup restore` CLI in a one-off container using the same env file
+and volumes:
+
+```bash
+docker compose --env-file .env.palworld -f docker-compose.yml run --rm \
+  --no-deps --entrypoint palworld-backup palworld-server \
+  restore /home/steam/backups/rehearsal_20261215_160141.tar.gz
+```
+
+Result: exit code `0` in `0.23 s` (`Backup restored successfully:
+/home/steam/backups/rehearsal_20261215_160141.tar.gz in 0.23s`). The restored
+`PalWorldSettings.ini` had mode `0600` and `AdminPassword`/`ServerPassword`
+re-injected from the active environment; `__MASKED_PASSWORD__` was absent.
+The server was started again with
+`docker compose --env-file .env.palworld -f docker-compose.yml up -d`
+(exit code `0`), became `healthy` in `46 s`, still ran
+`supersunho/palworld-server:1.1.10`, and REST `/v1/api/info` returned HTTP
+`200`.
+
+### 4. Rollback to 1.1.9 plus pre-deploy snapshot
+
+Command (from `/tmp/palworld-deploy-rehearsal`):
+
+```bash
+BACKUP_ROOT=/tmp/palworld-deploy-rehearsal/backups ./scripts/rollback.sh --yes
+```
+
+Result: exit code `0` in `132 s`, rollback ID `20261215T070400Z`. The script
+stopped the `1.1.10` container, restored the pre-deploy data snapshot
+(`DATA_PRESENT=yes`) from
+`/tmp/palworld-deploy-rehearsal/backups/snapshots/20261215T065812Z`, moved the
+current data directory aside to
+`/tmp/palworld-deploy-rehearsal/palworld_data.rollback-backup.20261215T070400Z`,
+restored the snapshot `.env.palworld` with mode `0600` (preserving the current
+env as `.env.palworld.rollback-backup.20261215T070400Z`, mode `0600`), and
+started `supersunho/palworld-server:1.1.9`. Container image was
+`supersunho/palworld-server:1.1.9`, Docker health `healthy`, and REST
+`/v1/api/info` returned HTTP `200`. Rollback state was written to
+`/tmp/palworld-deploy-rehearsal/backups/state/last-rollback.env` (mode `0600`)
+with keys `ROLLBACK_ID`, `ROLLBACK_AT`, `DEPLOY_ID`, `PREVIOUS_IMAGE`,
+`RESTORED_IMAGE`, `ROLLED_BACK_FROM_IMAGE`, `SNAPSHOT_DIR`, `DATA_PRESENT`,
+`DATA_DIR`, `DATA_BACKUP_PATH`, `ENV_FILE`, `ENV_BACKUP_PATH`, and
+`DEPLOY_STATE_FILE`; it recorded
+`RESTORED_IMAGE='supersunho/palworld-server:1.1.9'` and
+`ROLLED_BACK_FROM_IMAGE='supersunho/palworld-server:1.1.10'`.
+
+### 5. Cleanup and notes
+
+`docker compose --env-file .env.palworld -f docker-compose.yml down
+--remove-orphans` (exit code `0`) removed the `palworld-server` container and
+the rehearsal network. `/tmp/palworld-deploy-rehearsal` was removed entirely,
+including the copied `.env.palworld`, data directories, backups, snapshots,
+and logs. Confirmed: `docker ps -a` has no `palworld-server` or other
+palworld container; the repository has no `palworld_data`,
+`palworld_backups`, or `palworld_logs` directories; `git status` shows only
+the `.sense/` session directory and this `docs/deployment.md` change; the
+repository `.env.palworld` is unchanged (mode `0600`). The pulled public
+images `supersunho/palworld-server:1.1.9` and `:1.1.10` were left in local
+Docker.
+
+Caveats:
+
+- The published `1.1.10` image lacks `palworld-backup create`; the rehearsal
+  used the internal backup manager. `create` remains a next-patch source
+  feature and is not a prerequisite for deploying `1.1.10`.
+- Rollback restored both the previous image and the host pre-deploy snapshot;
+  it did not restore from the app-level backup archive (that path was
+  verified separately with `palworld-backup restore`).
+- Discord notifications remained enabled (`DISCORD_ENABLED=true`); real
+  start/stop/backup notifications were sent to the configured webhook during
+  the rehearsal.
+- Timings include network/SteamCMD and FEX startup variance; the first
+  `1.1.9` start performed the ~4.9 GB SteamCMD download while the `1.1.10`
+  upgrade reused the existing server data.
