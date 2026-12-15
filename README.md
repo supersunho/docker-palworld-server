@@ -1,8 +1,8 @@
 # Palworld Dedicated Server for ARM64
 
 Production-ready Palworld dedicated server in Docker, with SteamCMD updates,
-ARM64 support through FEX, automatic backups, health monitoring, idle restart,
-and optional Discord notifications.
+ARM64 support through FEX, automatic backups, alert-only health monitoring,
+idle restart, and optional Discord notifications.
 
 ## What is included
 
@@ -12,8 +12,10 @@ and optional Discord notifications.
 - Environment-variable configuration for all settings generated in
   `PalWorldSettings.ini` and the project's generated `Engine.ini` performance
   section.
-- Automatic backups with retention by day, week, and month.
-- Health checks, metrics, an optional dashboard, and configurable idle restart.
+- Automatic backups with interval or calendar schedules and configurable
+  retention.
+- Alert-only health checks, Prometheus metrics at `/metrics`, and configurable
+  idle restart.
 - Optional REST API, RCON, and localized Discord notifications in Korean,
   English, or Japanese.
 
@@ -31,7 +33,8 @@ docker compose --env-file .env.palworld up -d
 ```
 
 `.env.palworld` is consumed by the container. Do not commit this copied file;
-it contains passwords, webhook URLs, and other private values.
+it contains passwords, webhook URLs, and other private values. Restrict its
+permissions (for example, `chmod 600 .env.palworld`).
 
 The default Compose port bindings are:
 
@@ -51,7 +54,7 @@ The persistent directories created by Compose are:
 
 | Host directory | Container path | Contents |
 |---|---|---|
-| `./palworld_data` | `/home/steam/palworld_server/Pal/Saved` | World and player data |
+| `./palworld_data` | `/home/steam/palworld_server` | Entire server installation and `Pal/Saved` world/player data |
 | `./palworld_backups` | `/home/steam/backups` | Automatic backups |
 | `./palworld_logs` | `/home/steam/logs` | Server and manager logs |
 
@@ -83,7 +86,7 @@ VPN, or authenticated reverse proxy.
 
 1. Copy `.env.palworld.example` to `.env.palworld`.
 2. Set a strong, non-empty `ADMIN_PASSWORD` and change any desired values.
-3. Validate the files and start or recreate the container:
+3. Validate the environment file and start or recreate the container:
 
    ```bash
    bash scripts/validate_env_files.sh .env.palworld
@@ -104,6 +107,12 @@ generates the active Palworld files at:
 templates and reference files. Editing those files alone does not change an
 already-running server. Restart or recreate the container after changing
 `.env.palworld` so the settings generator runs again.
+
+Set `DISABLE_GENERATE_SETTINGS=true` to keep manual edits to an existing
+`PalWorldSettings.ini` across restarts; delete the file or set the flag to
+`false` to regenerate it. The manager validates ports (`1024–65535`), player
+limits (`1–32`), monitoring mode, log format, language, and positive intervals
+at startup and reports invalid values as configuration errors.
 
 The detailed tables below use the defaults in this project’s
 `.env.palworld.example` and `config/default.yaml`. They are not guaranteed to
@@ -141,12 +150,11 @@ environment variable, project default, practical/documented range, and effect.
 | `SERVER_DESCRIPTION` | `A Palworld dedicated server` | Text | Description shown in the server browser. |
 | `SERVER_PASSWORD` | empty | Text; empty disables the join password | Password required to join. |
 | `ADMIN_PASSWORD` | required | Non-empty text | Grants admin commands and is also used by RCON. Keep it secret. |
-| `MAX_PLAYERS` | `32` | `1–32` | Manager/Compose-side maximum player validation. |
-| `SERVER_PLAYER_MAX_NUM` | `32` | Positive integer; practical limit depends on the game build | Value written to `ServerPlayerMaxNum`. |
+| `MAX_PLAYERS` | `32` | `1–32` | Single source for the manager player limit and generated `ServerPlayerMaxNum`. |
 | `COOP_PLAYER_MAX_NUM` | `4` | Positive integer | Co-op player limit used by the game. |
-| `SERVER_PORT` | `8211` | `1024–65535` | Game server UDP listening port and Compose mapping. |
+| `SERVER_PORT` | `8211` | `1024–65535` | Game server UDP listening port, passed as `-port`, and Compose mapping. |
 | `PUBLIC_IP` | empty | Public IPv4, hostname, or empty | Explicit address advertised to clients. |
-| `PUBLIC_PORT` | `8211` | `1–65535` | Publicly advertised game port; does not change the local listening port. |
+| `PUBLIC_PORT` | `8211` | `1024–65535` | Publicly advertised game port; does not change the local listening port. |
 | `REGION` | empty | Text | Optional region metadata. |
 | `USE_AUTH` | `true` | Boolean | Enables server authentication. |
 | `BAN_LIST_URL` | official URL | URL | Remote ban-list URL used by the game. |
@@ -155,14 +163,15 @@ environment variable, project default, practical/documented range, and effect.
 | `REST_API_PORT` | `8212` | `1024–65535` | REST API listening port. |
 | `REST_API_HOST` | `localhost` | Hostname/IP | Manager-side REST API connection address. |
 | `RCON_ENABLED` | `true` | Boolean | Enables RCON in the generated game settings. |
-| `RCON_PORT` | `25575` | `1–65535` | RCON listening port. |
+| `RCON_PORT` | `25575` | `1024–65535` | RCON listening port. |
 | `RCON_HOST` | `localhost` | Hostname/IP | Manager-side RCON connection address. |
 
 `QUERY_PORT` (`27018` by default) is the Steam server-query UDP port used by
 Compose and the server startup command. It is not a `PalWorldSettings.ini`
-option. `SERVER_PORT`, `REST_API_PORT`, and `QUERY_PORT` are validated by the
-manager/health-check path; Compose also uses them when it creates port
-mappings.
+option. `SERVER_PORT` is passed to `PalServer.sh` as `-port`. The manager
+validates `SERVER_PORT`, `REST_API_PORT`, `RCON_PORT`, `QUERY_PORT`, and
+`DASHBOARD_PORT`, and Compose uses the configured ports when it creates port
+mappings. `SERVER_PLAYER_MAX_NUM` is retired; use `MAX_PLAYERS`.
 
 ### Difficulty, modes, and randomization
 
@@ -333,8 +342,8 @@ The variables in this section configure the image’s manager layer, not
 
 | Variable | Default | Allowed value / range | Effect |
 |---|---:|---|---|
-| `PUID` | `1000` | Positive integer; `0` is not accepted for remapping | UID used by the container’s `steam` user. Match the owner of bind-mounted files when needed. |
-| `PGID` | `1000` | Positive integer; `0` is not accepted for remapping | GID used by the container’s `steam` user. |
+| `PUID` | `1002` | Positive integer; `0` is not accepted for remapping | UID used by the container’s `steam` user. Match the owner of bind-mounted files when needed. |
+| `PGID` | `1002` | Positive integer; `0` is not accepted for remapping | GID used by the container’s `steam` user. |
 | `USE_PERFORMANCE_THREADS` | `true` | Boolean | Enables the server’s performance-thread startup option. |
 | `DISABLE_ASYNC_LOADING` | `true` | Boolean | Disables asynchronous loading according to the image’s startup configuration. |
 | `USE_MULTITHREAD_FOR_DS` | `true` | Boolean | Enables the dedicated-server multithreading startup option. |
@@ -348,17 +357,24 @@ The variables in this section configure the image’s manager layer, not
 
 | Variable | Default | Allowed value / range | Effect |
 |---|---:|---|---|
-| `MONITORING_MODE` | `logs` | `logs`, `prometheus`, or `both` | Selects log monitoring, Prometheus metrics, or both. |
+| `MONITORING_MODE` | `logs` | `logs`, `prometheus`, or `both` | Selects log monitoring, the Prometheus `/metrics` endpoint, or both. |
 | `METRICS_INTERVAL` | `60` | Positive seconds | Metrics collection interval. |
-| `ENABLE_DASHBOARD` | `true` | Boolean | Enables the manager dashboard. |
-| `DASHBOARD_PORT` | `8080` | `1–65535` | Manager dashboard port. |
+| `ENABLE_DASHBOARD` | `true` | Boolean | Legacy compatibility flag; no dashboard UI is included. Metrics are controlled by `MONITORING_MODE`. |
+| `DASHBOARD_PORT` | `8080` | `1024–65535` | Port for the Prometheus `/metrics` endpoint when `MONITORING_MODE` is `prometheus` or `both` (legacy field name). |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR` | Manager log verbosity. |
 | `LOG_FORMAT_STYLE` | `simple` | Supported logging style | Manager log presentation style. |
 | `IDLE_RESTART_ENABLED` | `true` | Boolean | Restarts the server after the configured no-player period. |
 | `IDLE_RESTART_MINUTES` | `30` | Positive minutes | No-player period before an idle restart. |
 
+`MONITORING_MODE=prometheus` or `both` starts a Prometheus-compatible HTTP
+endpoint at `http://<host>:<DASHBOARD_PORT>/metrics`. No Grafana, Prometheus
+server, or dashboard service is bundled with this project; point your own
+scraper at `/metrics`. In `logs` mode, no HTTP metrics endpoint is started.
+
 Idle restart is useful for small or personal servers, but it interrupts any
-background activity that occurs while no players are connected. Set
+background activity that occurs while no players are connected. Before acting,
+it verifies the player count; if the count is unknown, destructive actions are
+blocked, and idle pauses are verified before restart. Set
 `DISCORD_EVENT_IDLE_RESTART=true` if you want a notification when it happens.
 
 ### Backups
@@ -366,18 +382,44 @@ background activity that occurs while no players are connected. Set
 | Variable | Default | Allowed value / range | Effect |
 |---|---:|---|---|
 | `BACKUP_ENABLED` | `true` | Boolean | Enables automatic backups. |
-| `BACKUP_INTERVAL` | `3600` | Positive seconds | Time between backups. |
-| `BACKUP_RETENTION_DAYS` | `7` | Non-negative days | Daily backup retention period. |
+| `BACKUP_INTERVAL` | `3600` | Positive seconds | Time between backups when `BACKUP_SCHEDULE_TYPE=interval` (default: 1 hour). |
+| `BACKUP_SCHEDULE_TYPE` | `interval` | `interval`, `daily`, `weekly`, or `monthly` | Scheduling mode; calendar modes are opt-in. |
+| `BACKUP_SCHEDULE_TIME` | `04:00` | `HH:MM` (24-hour) | Time of day for calendar schedules; weekly runs on Sunday and monthly on the 1st. |
+| `BACKUP_RETENTION_DAYS` | `7` | Non-negative days | Daily backup retention period (default: 7 days). |
 | `BACKUP_RETENTION_WEEKS` | `4` | Non-negative weeks | Weekly backup retention period. |
 | `BACKUP_RETENTION_MONTHS` | `6` | Non-negative months | Monthly backup retention period. |
 | `BACKUP_COMPRESS` | `true` | Boolean | Compresses backup archives. |
-| `BACKUP_MAX_COUNT` | `100` | Non-negative integer | Maximum number of backup archives retained by the manager. |
+| `BACKUP_MAX_COUNT` | `100` | Non-negative integer | Maximum number of backup archives retained by the manager (default: 100). |
 | `BACKUP_CLEANUP_INTERVAL` | `86400` | Positive seconds | How often expired backups are removed. |
 
-Backups are stored under `/home/steam/backups` by default. They are not a
-substitute for an off-host backup: copy important archives to another disk or
-object-storage provider. Back up the world before changing death penalties,
-Hardcore/PAL loss, randomization, Global Palbox, or guild-reset settings.
+By default backups run every hour (`BACKUP_INTERVAL=3600`), keep daily backups
+for 7 days (`BACKUP_RETENTION_DAYS=7`), and retain at most 100 archives
+(`BACKUP_MAX_COUNT=100`); weekly and monthly retention settings apply to those
+calendar buckets. Set `BACKUP_SCHEDULE_TYPE=daily`, `weekly`, or `monthly` with
+`BACKUP_SCHEDULE_TIME` (default `04:00`) to opt into calendar scheduling.
+Backups are stored under `/home/steam/backups` by default. The backup directory
+is created with `0700` permissions and archives with `0600`; `AdminPassword`
+and `ServerPassword` are replaced with `"__MASKED_PASSWORD__"` in archived
+`PalWorldSettings.ini` files. They are not a substitute for an off-host backup:
+copy important archives to another disk or object-storage provider. Back up the
+world before changing death penalties, Hardcore/PAL loss, randomization,
+Global Palbox, or guild-reset settings.
+
+To restore an archive, stop the server first, then run the restore CLI with the
+same environment and volumes before restarting:
+
+```bash
+docker compose --env-file .env.palworld stop palworld-server
+docker compose --env-file .env.palworld run --rm \
+  --entrypoint palworld-backup palworld-server \
+  restore /home/steam/backups/<archive>.tar.gz
+docker compose --env-file .env.palworld up -d palworld-server
+```
+
+The restore CLI validates archive paths and rejects links or special entries,
+uses a staging directory with rollback recovery, restores `SaveGames/` and
+`Config/`, and injects the current `AdminPassword` and `ServerPassword` from
+`.env.palworld` into the restored `PalWorldSettings.ini` (mode `0600`).
 
 ### Discord notifications and language
 
@@ -393,6 +435,7 @@ Hardcore/PAL loss, randomization, Global Palbox, or guild-reset settings.
 | `DISCORD_EVENT_BACKUP` | `true` | Boolean | Notify when a backup completes. |
 | `DISCORD_EVENT_ERRORS` | `true` | Boolean | Notify on manager errors. |
 | `DISCORD_EVENT_IDLE_RESTART` | `true` | Boolean | Notify before or after an idle restart. |
+| `DISCORD_EVENT_UPDATE` | `true` | Boolean | Notify when the runtime update check detects a newer server version. |
 | `LANGUAGE` | `ko` | `ko`, `en`, or `ja` | Language used by Discord notifications. |
 
 ### Paths and SteamCMD
@@ -405,12 +448,15 @@ Hardcore/PAL loss, randomization, Global Palbox, or guild-reset settings.
 | `STEAMCMD_DIR` | `/home/steam/steamcmd` | Container path | SteamCMD installation directory. |
 | `STEAMCMD_APP_ID` | `2394010` | Steam App ID integer | App ID used by SteamCMD to install/update Palworld. |
 | `STEAMCMD_VALIDATE` | `true` | Boolean | Validates installed files during SteamCMD operations. |
-| `CHECK_VERSION_UPDATE` | `true` | Boolean | Checks periodically for a newer Palworld server version and reports it without automatically restarting an active server. |
-| `UPDATE_ON_START` | `true` | Boolean | Checks for an update during container startup. |
+| `CHECK_VERSION_UPDATE` | `true` | Boolean | While the server is running, periodically checks SteamCMD for a newer server build and notifies via RCON and Discord. Read-only: never downloads or modifies the live installation. |
+| `UPDATE_ON_START` | `true` | Boolean | Runs the SteamCMD update/validation check during container startup and applies available updates before the server starts. |
+| `FORCE_UPDATE` | `false` | Boolean | Forces a full server re-download at startup when files already exist; otherwise startup still checks for updates through SteamCMD. |
 
-`DISCORD_EVENT_UPDATE` (`true` by default) controls whether update detections
-are sent to Discord. When an update is found during runtime, the manager can
-also notify players through RCON; it does not restart the server automatically.
+`DISCORD_EVENT_UPDATE` (`true` by default) controls whether runtime update
+detections are sent to Discord. When an update is found during runtime, the
+manager can also notify players through RCON. `CHECK_VERSION_UPDATE` only
+detects and notifies; `UPDATE_ON_START` applies available updates at the next
+server start.
 
 ## Operations and security
 
@@ -424,10 +470,9 @@ curl http://localhost:8212/v1/api/info
 curl http://localhost:8212/v1/api/players
 curl http://localhost:8212/v1/api/settings
 
-rcon-cli --host localhost --port 25575 \
-  --password "$ADMIN_PASSWORD" ShowPlayers
-rcon-cli --host localhost --port 25575 \
-  --password "$ADMIN_PASSWORD" "Broadcast Hello!"
+RCON_PASSWORD="$ADMIN_PASSWORD" rcon-cli --host localhost --port 25575 ShowPlayers
+RCON_PASSWORD="$ADMIN_PASSWORD" rcon-cli --host localhost --port 25575 \
+  "Broadcast Hello!"
 ```
 
 Do not expose these interfaces directly to the public internet. Use a strong
@@ -458,6 +503,40 @@ The bundled health check can also be invoked directly in the container:
 ```bash
 docker exec palworld-server python /app/scripts/healthcheck.py
 ```
+
+Health monitoring is alert-only: the manager records health status and sends
+notifications or warnings, but it does not automatically restart or recover the
+server. Recovery is operator-driven, and Docker health status alone does not
+restart the container.
+
+## Troubleshooting
+
+### SteamCMD `0x6` update failures
+
+If SteamCMD reports the exact app state `0x6` error after an update job, the
+manager snapshots only the disposable SteamCMD metadata
+(`steamapps/appmanifest_<app>.acf`, `steamapps/downloading/<app>`, and
+`steamapps/temp/<app>`) under
+`/home/steam/palworld_server/.steamcmd-recovery/` and retries the update once.
+Snapshots are retained for inspection. This recovery is attempted at most once
+per manager lifetime; if the retry fails and a valid `PalServer.sh` exists, the
+manager logs a fallback warning and starts the existing installation, otherwise
+startup fails. Check `docker logs` for the recovery snapshot path and verify
+disk space and network access before retrying.
+
+### Monitoring endpoint
+
+When `MONITORING_MODE` is `prometheus` or `both`, metrics are served at
+`http://<host>:<DASHBOARD_PORT>/metrics` (default port `8080`). No Grafana,
+Prometheus server, or dashboard service is bundled with this project; point
+your own Prometheus-compatible scraper at `/metrics`. In `logs` mode, no HTTP
+metrics endpoint is started.
+
+### Slow ARM64 startup
+
+If the server takes longer than expected to initialize on a slow ARM64/FEX
+host, increase `SERVER_STARTUP_GRACE_SECONDS` (default `10.0`) and check the
+manager and server logs under `/home/steam/logs`.
 
 ## ARM64 performance
 

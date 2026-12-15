@@ -6,7 +6,7 @@ replicaCount: 1
 
 image:
   repository: supersunho/palworld-server
-  tag: latest
+  tag: 1.1.10
   pullPolicy: Always
 
 # Server configuration
@@ -16,8 +16,6 @@ server:
   maxPlayers: 32
   port: 8211
   description: "A Palworld dedicated server"
-  publicPort: 8211
-  publicIp: ""
   # Admin password for REST API and RCON authentication.
   # When empty and existingSecret is not set, a random 24-char
   # password is generated during 'helm install'.
@@ -38,6 +36,7 @@ rcon:
 # Monitoring
 monitoring:
   mode: "both"
+  # Port for the Prometheus /metrics endpoint (legacy field name).
   dashboardPort: 8080
   logLevel: "INFO"
 
@@ -72,7 +71,7 @@ persistence:
   enabled: true
   size: 20Gi
   storageClass: ""
-  dataPath: /home/steam/palworld_server/Pal/Saved
+  dataPath: /home/steam/palworld_server
   backupPath: /home/steam/backups
   logPath: /home/steam/logs
 

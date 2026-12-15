@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docker-palworld-server"
-version = "1.1.3"
+version = "1.1.10"
 description = "Palworld Dedicated Server with FEX emulation for ARM64"
 authors = [
     {name = "supersunho", email = "supersunho@users.noreply.github.com"}

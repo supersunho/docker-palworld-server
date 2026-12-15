@@ -61,7 +61,7 @@ RUN rm -rf /tmp/rcon-cli* /tmp/LICENSE /tmp/README.md /tmp/*.tar.gz \
 FROM supersunho/steamcmd-arm64:latest@sha256:cb079c6104a9b1f07c86e283fb3111e78490e30e11142619a3d4bfc6ea21d7b5
 
 LABEL maintainer="supersunho" \
-      version="1.1.3" \
+      version="1.1.10" \
       description="Palworld Dedicated Server with FEX emulation for ARM64" \
       architecture="arm64" \
       base-image="supersunho/steamcmd-arm64:latest@sha256:cb079c6104a9b1f07c86e283fb3111e78490e30e11142619a3d4bfc6ea21d7b5"
