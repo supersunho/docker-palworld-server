@@ -62,7 +62,7 @@ def test_current_repository_is_consistent() -> None:
     assert check_versions(REPO_ROOT) == []
     versions, errors = collect_versions(REPO_ROOT)
     assert errors == []
-    assert set(versions.values()) == {"1.1.10"}
+    assert set(versions.values()) == {"1.1.11"}
 
 
 def test_current_repository_script_exits_zero() -> None:
@@ -73,7 +73,7 @@ def test_current_repository_script_exits_zero() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "1.1.10" in result.stdout
+    assert "1.1.11" in result.stdout
 
 
 def test_minimal_fixture_is_consistent(tmp_path: Path) -> None:

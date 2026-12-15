@@ -63,8 +63,106 @@ def test_cli_help_exits_zero_without_starting_scheduler(monkeypatch, capsys):
 
     output = capsys.readouterr().out
     assert exit_code == 0
+    assert "create" in output
     assert "restore" in output
     assert not scheduled
+
+
+def test_cli_create_success(monkeypatch, capsys, tmp_path):
+    _write_saved_world(tmp_path)
+    config = _make_config(tmp_path)
+    calls = []
+    original_create = EnhancedBackupManager.create_backup
+
+    async def recording_create(self, name=None, backup_type="manual"):
+        calls.append({"name": name, "backup_type": backup_type})
+        return await original_create(self, name=name, backup_type=backup_type)
+
+    async def fail_scheduler(self):
+        raise AssertionError("create must not start the backup scheduler")
+
+    monkeypatch.setattr(backup_module, "get_config", lambda: config)
+    monkeypatch.setattr(EnhancedBackupManager, "create_backup", recording_create)
+    monkeypatch.setattr(EnhancedBackupManager, "start_backup_scheduler", fail_scheduler)
+
+    exit_code = backup_module.main(["create", "--name", "cli"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert calls == [{"name": "cli", "backup_type": "manual"}]
+    backups = list((tmp_path / "backups").glob("*.tar.gz"))
+    assert len(backups) == 1
+    assert backups[0].name in captured.out
+    assert str(backups[0]) in captured.out
+
+
+def test_cli_create_failure_result_returns_nonzero(monkeypatch, capsys, tmp_path):
+    config = _make_config(tmp_path)
+    monkeypatch.setattr(backup_module, "get_config", lambda: config)
+
+    exit_code = backup_module.main(["create"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert "fail" in captured.err.lower()
+    assert "Source directory" in captured.err
+    assert "Traceback" not in (captured.out + captured.err)
+    assert config.palworld_settings.AdminPassword not in (captured.out + captured.err)
+    assert config.palworld_settings.ServerPassword not in (captured.out + captured.err)
+
+
+def test_cli_create_config_error_returns_nonzero(monkeypatch, capsys):
+    def broken_get_config():
+        raise RuntimeError("config file unreadable")
+
+    monkeypatch.setattr(backup_module, "get_config", broken_get_config)
+
+    exit_code = backup_module.main(["create"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert "could not initialize backup manager" in captured.err
+    assert "config file unreadable" in captured.err
+    assert "Traceback" not in (captured.out + captured.err)
+
+
+def test_cli_create_manager_init_error_returns_nonzero(monkeypatch, capsys, tmp_path):
+    config = _make_config(tmp_path)
+
+    def broken_manager(cfg):
+        raise OSError("cannot create backup directory")
+
+    monkeypatch.setattr(backup_module, "get_config", lambda: config)
+    monkeypatch.setattr(backup_module, "EnhancedBackupManager", broken_manager)
+
+    exit_code = backup_module.main(["create"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert "could not initialize backup manager" in captured.err
+    assert "cannot create backup directory" in captured.err
+    assert "Traceback" not in (captured.out + captured.err)
+
+
+def test_cli_create_exception_returns_nonzero(monkeypatch, capsys, tmp_path):
+    config = _make_config(tmp_path)
+
+    class FailingManager:
+        def __init__(self, cfg):
+            self.config = cfg
+
+        async def create_backup(self, name=None, backup_type="manual"):
+            raise RuntimeError("disk full")
+
+    monkeypatch.setattr(backup_module, "get_config", lambda: config)
+    monkeypatch.setattr(backup_module, "EnhancedBackupManager", FailingManager)
+
+    exit_code = backup_module.main(["create"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert "Backup create failed: disk full" in captured.err
+    assert "Traceback" not in (captured.out + captured.err)
 
 
 def test_cli_no_args_runs_scheduler_loop(monkeypatch):

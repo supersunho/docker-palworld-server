@@ -1062,6 +1062,15 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         description="Palworld server backup manager and restore CLI",
     )
     subparsers = parser.add_subparsers(dest="command")
+    create_parser = subparsers.add_parser(
+        "create",
+        help="Create a one-shot manual backup archive",
+        description="Create a manual backup archive and exit.",
+    )
+    create_parser.add_argument(
+        "--name",
+        help="Optional name prefix for the backup archive",
+    )
     restore_parser = subparsers.add_parser(
         "restore",
         help="Restore server data from a backup archive",
@@ -1072,6 +1081,41 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Path to the backup .tar or .tar.gz archive",
     )
     return parser
+
+
+def create_cli_main(argv: Optional[Sequence[str]] = None) -> int:
+    """CLI entry for one-shot manual backup creation."""
+    parser = _build_cli_parser()
+    args = parser.parse_args(argv)
+
+    if args.command != "create":
+        parser.print_help()
+        return 1
+
+    try:
+        config = get_config()
+        manager = EnhancedBackupManager(config)
+    except Exception as e:
+        print(f"Backup create failed: could not initialize backup manager: {e}", file=sys.stderr)
+        return 1
+
+    try:
+        result = asyncio.run(manager.create_backup(name=args.name, backup_type="manual"))
+    except Exception as e:
+        print(f"Backup create failed: {e}", file=sys.stderr)
+        return 1
+
+    if isinstance(result, dict) and result.get("success"):
+        created = result.get("filepath") or result.get("filename")
+        if created:
+            print(f"Backup created successfully: {created}")
+        else:
+            print("Backup created successfully")
+        return 0
+
+    error = result.get("error") if isinstance(result, dict) else "unknown error"
+    print(f"Backup create failed: {error}", file=sys.stderr)
+    return 1
 
 
 def restore_cli_main(argv: Optional[Sequence[str]] = None) -> int:
@@ -1126,6 +1170,8 @@ def main(argv: Optional[Sequence[str]] = None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         return asyncio.run(_async_main())
+    if args[0] == "create":
+        return create_cli_main(args)
     return restore_cli_main(args)
 
 

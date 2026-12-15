@@ -509,6 +509,35 @@ notifications or warnings, but it does not automatically restart or recover the
 server. Recovery is operator-driven, and Docker health status alone does not
 restart the container.
 
+## Deployment and rollback
+
+The default Compose image is pinned to the published `1.1.11` release via
+`${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.11}`, and `docker-compose.yml`
+sets `stop_grace_period: 60s` so the manager can save and stop the server
+gracefully. Override `PALWORLD_IMAGE` to run another tag, for example:
+
+```bash
+PALWORLD_IMAGE=supersunho/palworld-server:1.1.9 \
+  docker compose --env-file .env.palworld up -d --force-recreate
+```
+
+On the Docker host, run `scripts/deploy.sh` to pull and verify the image
+digest, stop the server gracefully, snapshot `palworld_data` and
+`.env.palworld` under
+`${BACKUP_ROOT:-$HOME/.palworld-deploy}/snapshots/<DEPLOY_ID>`, recreate the
+container, and verify Docker health and REST `/v1/api/info`.
+`scripts/rollback.sh --yes` (or without `--yes` for interactive confirmation)
+restores the previous image and pre-deploy snapshot recorded in
+`last-deploy.env` and verifies health and REST. See
+[docs/deployment.md](docs/deployment.md) for the full runbook, including local
+and remote SSH procedures, permissions, troubleshooting, and rollback limits.
+
+For an app-level backup archive, `palworld-backup create [--name <prefix>]`
+creates a one-shot manual backup (included in the published `1.1.11` image; the
+`1.1.10` image predates it), and `palworld-backup restore <file>`
+restores it with current passwords injected. See [Backups](#backups) for the
+archive and restore details.
+
 ## Troubleshooting
 
 ### SteamCMD `0x6` update failures
