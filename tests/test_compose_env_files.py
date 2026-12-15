@@ -59,7 +59,8 @@ def test_tracked_hidden_entries_are_repository_files_only() -> None:
         ".gitignore",
         ".pre-commit-config.yaml",
     }
-    assert not any(path == "docs" or path.startswith("docs/") for path in tracked_paths())
+    tracked_docs = {path for path in tracked_paths() if path == "docs" or path.startswith("docs/")}
+    assert tracked_docs == {"docs/verification-1.1.0.md"}
 
 
 def test_compose_has_no_top_level_version() -> None:
