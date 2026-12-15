@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v*.*.*"
+      # Also accept unprefixed semver tags (e.g. 1.1.2, 1.1.9), which exist
+      # in this repository.
+      - "[0-9]*.[0-9]*.[0-9]*"
 
 permissions:
   contents: read
@@ -177,6 +180,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # Full history and tags are required so the generator can resolve
+          # the previous release tag and walk the complete commit range.
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Download digest artifact
         uses: actions/download-artifact@v8
@@ -184,45 +192,62 @@ jobs:
           name: release-digest
           path: .
 
-      - name: Extract CHANGELOG section
+      - name: Generate release notes
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          awk -v ver="$VERSION" '
-            index($0, "## [" ver "]") == 1 { found = 1; print; next }
-            found && /^## \[/ { exit }
-            found { print }
-          ' CHANGELOG.md > release-notes.md
-          if [[ ! -s release-notes.md ]]; then
-            echo "No CHANGELOG section found for ${VERSION}; using generated notes"
-          else
-            echo "Extracted CHANGELOG section for ${VERSION}:"
-            cat release-notes.md
-          fi
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "Build date: ${BUILD_DATE}"
+          python3 scripts/generate_release_notes.py \
+            --tag "${TAG}" \
+            --build-date "${BUILD_DATE}" \
+            --output release-notes.md
+          echo "Generated release notes:"
+          cat release-notes.md
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          NOTES_ARGS=(--generate-notes)
-          if [[ -s release-notes.md ]]; then
-            NOTES_ARGS=(--notes-file release-notes.md)
+          TITLE="Palworld Server ARM64 Release ${TAG}"
+          PRERELEASE="$(sed -n 's/^\*\*Pre-release\*\*: //p' release-notes.md | head -n 1)"
+          if [[ "${PRERELEASE}" != "true" && "${PRERELEASE}" != "false" ]]; then
+            echo "Could not determine Pre-release from release-notes.md" >&2
+            exit 1
           fi
-          RELEASE_ARGS=(--title "Palworld Server ARM64 ${VERSION}" "${NOTES_ARGS[@]}")
-          if [[ "$PRERELEASE" == "true" ]]; then
-            RELEASE_ARGS+=(--prerelease)
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            MAKE_LATEST=false
           else
-            RELEASE_ARGS+=(--latest)
+            MAKE_LATEST=true
           fi
-          gh release create "$GITHUB_REF_NAME" digest.txt "${RELEASE_ARGS[@]}"
+
+          # Reuse an existing draft or published release on reruns.
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" \
+              --draft \
+              --verify-tag \
+              --title "${TITLE}" \
+              --notes-file release-notes.md
+          fi
+          RELEASE_ID="$(gh release view "${TAG}" --json databaseId --jq .databaseId)"
+
+          gh release upload "${TAG}" digest.txt --clobber
+
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F target_commitish="${GITHUB_SHA}" \
+            -F name="${TITLE}" \
+            -F body=@release-notes.md \
+            -F draft=false \
+            -F prerelease="${PRERELEASE}" \
+            -F make_latest="${MAKE_LATEST}" >/dev/null
+          echo "Published release ${TAG} (prerelease=${PRERELEASE}, make_latest=${MAKE_LATEST})"
 
       - name: Verify GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME"
+          gh release view "${GITHUB_REF_NAME}" --json tagName,name,isDraft,isPrerelease,url,assets
