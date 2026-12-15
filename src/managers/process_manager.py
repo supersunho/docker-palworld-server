@@ -304,9 +304,7 @@ class ProcessManager(IProcessManager):
                     except Exception:
                         pass
 
-                log_server_event(
-                    self.logger, "server_stop_complete", "Server stopped successfully"
-                )
+                log_server_event(self.logger, "server_stop_complete", "Server stopped successfully")
                 return True
 
             except Exception as e:

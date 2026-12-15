@@ -11,7 +11,7 @@ import logging.handlers
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Optional
-from typing import List, Callable, Union
+from typing import List, Callable, Union, cast
 import structlog
 import colorama
 
@@ -96,7 +96,7 @@ def setup_logging(
 
     numeric_level = getattr(logging, log_level.upper(), logging.INFO)
 
-    handlers = []
+    handlers: List[logging.Handler] = []
 
     if enable_console:
         console_handler = logging.StreamHandler(sys.stdout)
@@ -125,7 +125,7 @@ def setup_logging(
     root_logger = logging.getLogger()
     root_logger.handlers = handlers
 
-    processors = [
+    processors: List[Any] = [
         structlog.contextvars.merge_contextvars,
         ContextProcessor(),
         structlog.processors.add_log_level,
@@ -159,7 +159,7 @@ def setup_logging(
 
 def get_logger(name: str) -> structlog.BoundLogger:
     """Return structured logger instance"""
-    return structlog.get_logger(name)
+    return cast(structlog.BoundLogger, structlog.get_logger(name))
 
 
 def log_server_event(

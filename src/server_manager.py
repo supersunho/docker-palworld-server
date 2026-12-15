@@ -51,8 +51,7 @@ class ServerDownloadResult:
 # installation after a failed SteamCMD recovery (D-08). Exact literal stays
 # stable as part of the BOOT-02 acceptance contract.
 FALLBACK_WARNING = (
-    "UPDATE DEFERRED: SteamCMD recovery failed; "
-    "starting existing server build (may be older)"
+    "UPDATE DEFERRED: SteamCMD recovery failed; " "starting existing server build (may be older)"
 )
 
 
@@ -362,9 +361,7 @@ class PalworldServerManager:
         - Never deletes the snapshot automatically.
         """
         server_dir = self.config.paths.server_dir
-        targets = [
-            t for t in self._steamcmd_recovery_targets() if t.exists() or t.is_symlink()
-        ]
+        targets = [t for t in self._steamcmd_recovery_targets() if t.exists() or t.is_symlink()]
         if not targets:
             return True, None, [], None
 
@@ -403,7 +400,10 @@ class PalworldServerManager:
                 snapshot.mkdir(parents=True, exist_ok=False)
                 break
             except FileExistsError:
-                snapshot = recovery_root / f"app-{self.config.steamcmd.app_id}-{base_timestamp}-{attempt + 1}"
+                snapshot = (
+                    recovery_root
+                    / f"app-{self.config.steamcmd.app_id}-{base_timestamp}-{attempt + 1}"
+                )
             except OSError as exc:
                 return False, None, [], f"snapshot creation failed: {exc}"
         else:
@@ -506,9 +506,7 @@ class PalworldServerManager:
                 self.logger, "server_download_start", "Starting Palworld server file download"
             )
             commands = self._build_update_commands()
-            success, output_lines = await self.steamcmd_manager.run_command(
-                commands, timeout=1800
-            )
+            success, output_lines = await self.steamcmd_manager.run_command(commands, timeout=1800)
             if success:
                 was_updated = True
                 for line in output_lines:
@@ -520,9 +518,7 @@ class PalworldServerManager:
                     "server_download_complete",
                     "Server file download completed",
                 )
-                return ServerDownloadResult(
-                    success=True, can_start=True, was_updated=was_updated
-                )
+                return ServerDownloadResult(success=True, can_start=True, was_updated=was_updated)
 
             # Initial command failed. Exact Issue #25 recovery applies only to
             # the exact app + state 0x6 marker; any other failure preserves
@@ -618,9 +614,7 @@ class PalworldServerManager:
         ``(update_available, installed_build_id, latest_build_id)``.
         """
         app_id = self.config.steamcmd.app_id
-        manifest_path = (
-            self.config.paths.server_dir / "steamapps" / f"appmanifest_{app_id}.acf"
-        )
+        manifest_path = self.config.paths.server_dir / "steamapps" / f"appmanifest_{app_id}.acf"
         installed = self.steamcmd_manager.read_installed_build_id(manifest_path)
         if installed is None:
             log_server_event(

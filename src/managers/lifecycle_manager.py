@@ -96,9 +96,7 @@ class ServerLifecycleManager:
                         try:
                             await asyncio.to_thread(process.wait, timeout=5)
                         except subprocess.TimeoutExpired:
-                            self.logger.error(
-                                "Server process did not exit after SIGKILL"
-                            )
+                            self.logger.error("Server process did not exit after SIGKILL")
                             return False
 
                     # Clean up zombie process without blocking the event loop

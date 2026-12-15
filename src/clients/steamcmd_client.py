@@ -152,9 +152,7 @@ class SteamCMDManager:
             return None
         return parse_appmanifest_build_id(text)
 
-    async def fetch_latest_build_id(
-        self, app_id: int | str, timeout: int = 120
-    ) -> str | None:
+    async def fetch_latest_build_id(self, app_id: int | str, timeout: int = 120) -> str | None:
         """Query the latest public build id without mutating the live install.
 
         Uses SteamCMD's read-only ``+app_info_print`` command. Returns None

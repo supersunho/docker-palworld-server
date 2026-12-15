@@ -141,9 +141,7 @@ class MonitoringManager:
             except Exception as e:
                 self.logger.debug("RCON reachability probe loop error: %s", e)
             try:
-                await asyncio.wait_for(
-                    self._shutdown_event.wait(), timeout=probe_interval
-                )
+                await asyncio.wait_for(self._shutdown_event.wait(), timeout=probe_interval)
             except asyncio.TimeoutError:
                 continue
 

@@ -611,13 +611,13 @@ class EnhancedBackupManager:
 
     def list_backups(self) -> List[BackupInfo]:
         """List all backup files with metadata"""
-        backups = []
+        backups: List[BackupInfo] = []
 
         if not self.backup_dir.exists():
             return backups
 
         patterns = ["*.tar.gz", "*.tar"] if self.compress else ["*.tar"]
-        backup_files = []
+        backup_files: List[Path] = []
 
         for pattern in patterns:
             backup_files.extend(self.backup_dir.glob(pattern))
@@ -832,7 +832,7 @@ class EnhancedBackupManager:
                         recovery_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
                         os.chmod(recovery_dir, 0o700)
                         rollback_orig = {}  # str(dest) -> dest_rel
-                        rollback_new = []   # str(dest) for files created by this restore
+                        rollback_new = []  # str(dest) for files created by this restore
                         for member, (target_root, stripped) in allowed_roots.items():
                             if member.isdir():
                                 continue

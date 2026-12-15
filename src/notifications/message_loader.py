@@ -7,7 +7,7 @@ Based on JSON locale files with random message selection
 import json
 import random
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Union, cast
 from datetime import datetime
 
 
@@ -19,7 +19,9 @@ class MessageLoader:
     # chain of fallbacks (e.g. chained references) must not blow the stack.
     _MAX_FALLBACK_DEPTH = 5
 
-    def __init__(self, locales_dir: Optional[str] = None, default_language: str = "ko"):
+    def __init__(
+        self, locales_dir: Optional[Union[str, Path]] = None, default_language: str = "ko"
+    ):
         """
         Initialize message loader
 
@@ -27,11 +29,14 @@ class MessageLoader:
             locales_dir: Directory containing language JSON files
             default_language: Default language code (fallback)
         """
+        resolved_locales_dir: Path
         if locales_dir is None:
             # Auto-detect locales directory relative to this file
-            locales_dir = Path(__file__).parent / "locales"
+            resolved_locales_dir = Path(__file__).parent / "locales"
+        else:
+            resolved_locales_dir = Path(locales_dir)
 
-        self.locales_dir = Path(locales_dir)
+        self.locales_dir = resolved_locales_dir
         self.default_language = default_language
         self.loaded_languages: Dict[str, Dict] = {}
 
@@ -39,9 +44,7 @@ class MessageLoader:
         if not self.locales_dir.exists():
             raise FileNotFoundError(f"Locales directory not found: {self.locales_dir}")
 
-    def _load_language(
-        self, language_code: str, _depth: int = 0
-    ) -> Dict[str, Any]:
+    def _load_language(self, language_code: str, _depth: int = 0) -> Dict[str, Any]:
         """Load language file into memory.
 
         ``_depth`` is the recursion guard for fallback to ``default_language``.
@@ -65,16 +68,13 @@ class MessageLoader:
 
         try:
             with open(language_file, "r", encoding="utf-8") as f:
-                return json.load(f)
+                return cast(Dict[str, Any], json.load(f))
         except (json.JSONDecodeError, IOError) as e:
             if language_code != self.default_language:
                 # Fallback to default language on error
                 return self._load_language(self.default_language, _depth + 1)
             else:
-                raise RuntimeError(
-                    f"Failed to load default language file "
-                    f"{language_file}: {e}"
-                )
+                raise RuntimeError(f"Failed to load default language file " f"{language_file}: {e}")
 
     def get_message(
         self,
@@ -104,7 +104,7 @@ class MessageLoader:
             self.loaded_languages[lang] = self._load_language(lang)
 
         # Navigate to message using dot-separated path
-        message_data = self.loaded_languages[lang]
+        message_data: Any = self.loaded_languages[lang]
         path_parts = message_path.split(".")
 
         try:
@@ -130,10 +130,10 @@ class MessageLoader:
 
         # Format message with provided arguments
         try:
-            return message.format(**format_kwargs)
+            return cast(str, message.format(**format_kwargs))
         except (KeyError, ValueError):
             # Return unformatted message if formatting fails
-            return message
+            return cast(str, message)
 
     def get_status_message(self, player_count: int, language: Optional[str] = None) -> str:
         """Get player count status message"""
@@ -187,7 +187,7 @@ _message_loader: Optional[MessageLoader] = None
 
 
 def get_message_loader(
-    locales_dir: Optional[str] = None, default_language: str = "ko"
+    locales_dir: Optional[Union[str, Path]] = None, default_language: str = "ko"
 ) -> MessageLoader:
     """Get global message loader instance (singleton pattern)"""
     global _message_loader

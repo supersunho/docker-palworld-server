@@ -591,9 +591,7 @@ class TestStopStartStateMachine:
         return ProcessManager(palworld_config, mock_logger)
 
     @pytest.mark.asyncio
-    async def test_start_waits_for_stop_and_handle_stays_until_stopped(
-        self, manager, tmp_path
-    ):
+    async def test_start_waits_for_stop_and_handle_stays_until_stopped(self, manager, tmp_path):
         (tmp_path / "PalServer.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         manager.server_path = tmp_path
         manager.config.server_startup.startup_grace_seconds = 0.0
@@ -710,7 +708,9 @@ class TestChildEnvironment:
         for key in sensitive:
             assert key not in env, f"sensitive env {key} leaked to PalServer"
         assert not any(
-            any(token in key.upper() for token in ("PASSWORD", "SECRET", "TOKEN", "WEBHOOK", "AWS_"))
+            any(
+                token in key.upper() for token in ("PASSWORD", "SECRET", "TOKEN", "WEBHOOK", "AWS_")
+            )
             for key in env
         )
 

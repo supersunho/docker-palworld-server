@@ -440,9 +440,7 @@ class HealthChecker:
             )
 
             try:
-                stdout, stderr = await asyncio.wait_for(
-                    process.communicate(), timeout=10
-                )
+                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
 
                 if process.returncode == 0:
                     response = stdout.decode("utf-8").strip()

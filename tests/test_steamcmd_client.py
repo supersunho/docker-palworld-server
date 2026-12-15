@@ -223,9 +223,7 @@ class TestSteamCMDProcessGroupAndUpdateCheck:
             AsyncMock(return_value=proc),
         )
         with pytest.raises(asyncio.TimeoutError):
-            await steamcmd_manager._run_and_stream(
-                ["steamcmd"], {}, str(tmp_path), timeout=0.05
-            )
+            await steamcmd_manager._run_and_stream(["steamcmd"], {}, str(tmp_path), timeout=0.05)
         assert proc.killed is True
         killpg.assert_not_called()
 
@@ -363,9 +361,7 @@ class TestSteamCMDProcessGroupAndUpdateCheck:
         assert parse_app_info_build_id(lines, 9999999) is None
         assert parse_app_info_build_id(["no build info"]) is None
 
-    async def test_fetch_latest_build_id_uses_read_only_app_info_print(
-        self, steamcmd_manager
-    ):
+    async def test_fetch_latest_build_id_uses_read_only_app_info_print(self, steamcmd_manager):
         output = [
             '"2394010"',
             "{",
@@ -390,7 +386,5 @@ class TestSteamCMDProcessGroupAndUpdateCheck:
         assert "2394010" in commands
         assert "+app_update" not in commands
 
-        with patch.object(
-            steamcmd_manager, "run_command", AsyncMock(return_value=(False, []))
-        ):
+        with patch.object(steamcmd_manager, "run_command", AsyncMock(return_value=(False, []))):
             assert await steamcmd_manager.fetch_latest_build_id(2394010) is None

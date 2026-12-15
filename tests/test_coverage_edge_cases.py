@@ -157,6 +157,4 @@ class TestCoverageEdgeCases:
         assert df_env_vars, "No ENV_ vars found in Dockerfile"
 
         missing = env_refs - df_env_vars
-        assert not missing, (
-            f"Supervisor ENV references missing from Dockerfile: {missing}"
-        )
+        assert not missing, f"Supervisor ENV references missing from Dockerfile: {missing}"

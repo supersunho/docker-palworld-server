@@ -304,9 +304,7 @@ class TestIdleRestartManagerEdgeCases:
         manager._idle_start = time.time() - manager.idle_seconds - 60
         manager.stats.current_idle_duration = manager.idle_seconds * 60.0
 
-        with patch.object(
-            manager, "_send_safety_abort_notification", AsyncMock()
-        ) as mock_notify:
+        with patch.object(manager, "_send_safety_abort_notification", AsyncMock()) as mock_notify:
             with patch.object(manager, "_perform_restart", AsyncMock()) as mock_pr:
                 await manager._trigger_idle_action()
                 mock_notify.assert_awaited_once()
@@ -322,15 +320,11 @@ class TestIdleRestartManagerEdgeCases:
         aborted AND a Discord safety-abort notification is emitted."""
         manager.player_monitor.get_current_player_count = MagicMock(return_value=0)
         manager.api_manager = MagicMock()
-        manager.api_manager.get_players = AsyncMock(
-            side_effect=ConnectionError("boom")
-        )
+        manager.api_manager.get_players = AsyncMock(side_effect=ConnectionError("boom"))
         manager._idle_start = time.time() - manager.idle_seconds - 60
         manager.stats.current_idle_duration = manager.idle_seconds * 60.0
 
-        with patch.object(
-            manager, "_send_safety_abort_notification", AsyncMock()
-        ) as mock_notify:
+        with patch.object(manager, "_send_safety_abort_notification", AsyncMock()) as mock_notify:
             with patch.object(manager, "_perform_restart", AsyncMock()) as mock_pr:
                 await manager._trigger_idle_action()
                 mock_notify.assert_awaited_once()
@@ -388,9 +382,7 @@ class TestIdlePauseVerification:
         assert ok is False
 
     @pytest.mark.asyncio
-    async def test_verify_stopped_state_returns_false_on_missing_proc(
-        self, manager, monkeypatch
-    ):
+    async def test_verify_stopped_state_returns_false_on_missing_proc(self, manager, monkeypatch):
         """If /proc/<pid> is gone, the PID is not ours, return False."""
         mock_proc = MagicMock()
         mock_proc.pid = 5555

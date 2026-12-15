@@ -364,9 +364,7 @@ class IdleRestartManager:
         self.logger.info("Server paused — CPU usage will be 0%")
         return True
 
-    async def _verify_stopped_state(
-        self, retries: int = 5, delay_seconds: float = 0.05
-    ) -> bool:
+    async def _verify_stopped_state(self, retries: int = 5, delay_seconds: float = 0.05) -> bool:
         """Confirm the server process actually entered the T (stopped) state.
 
         Returns True if /proc/<pid>/status shows ``State:	T (stopped)``
@@ -474,7 +472,7 @@ class IdleRestartManager:
 
         if self._idle_start is None:
             idle_duration = 0.0
-            remaining_time = self.idle_seconds
+            remaining_time: float = self.idle_seconds
         else:
             idle_duration = current_time - self._idle_start
             remaining_time = max(0, self.idle_seconds - idle_duration)

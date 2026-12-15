@@ -302,9 +302,7 @@ class TestInitializeAndCleanupExceptions:
         """Lines 41-44: REST init failure handled, client set to None."""
         facade = ServerAPIFacade(palworld_config, mock_logger)
         with patch("src.managers.api_facade.RestAPIClient") as cls:
-            cls.return_value.__aenter__ = AsyncMock(
-                side_effect=RuntimeError("REST init failed")
-            )
+            cls.return_value.__aenter__ = AsyncMock(side_effect=RuntimeError("REST init failed"))
             await facade.initialize_clients()
         assert facade._rest is None
         assert facade._rest_available is False
@@ -314,9 +312,7 @@ class TestInitializeAndCleanupExceptions:
         """Lines 52-55: RCON init failure handled, client set to None."""
         facade = ServerAPIFacade(palworld_config, mock_logger)
         with patch("src.managers.api_facade.RconClient") as cls:
-            cls.return_value.__aenter__ = AsyncMock(
-                side_effect=RuntimeError("RCON init failed")
-            )
+            cls.return_value.__aenter__ = AsyncMock(side_effect=RuntimeError("RCON init failed"))
             await facade.initialize_clients()
         assert facade._rcon is None
         assert facade._rcon_available is False
@@ -635,7 +631,9 @@ class TestFallbackRconPaths:
     # -- get_server_settings fallback (426-442) --
 
     @pytest.mark.asyncio
-    async def test_get_server_settings_rest_exception_rcon_fallback(self, palworld_config, mock_logger):
+    async def test_get_server_settings_rest_exception_rcon_fallback(
+        self, palworld_config, mock_logger
+    ):
         """Lines 426-442: REST exception → RCON fallback."""
         facade = _facade(palworld_config, mock_logger)
         facade._rest.get_server_settings = AsyncMock(side_effect=RuntimeError("REST err"))

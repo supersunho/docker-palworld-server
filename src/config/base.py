@@ -8,7 +8,7 @@ import re
 import types
 import yaml
 from pathlib import Path
-from typing import Any, Dict, Optional, Union, TypeVar, get_args, get_origin, get_type_hints
+from typing import Any, Dict, Optional, Union, TypeVar, cast, get_args, get_origin, get_type_hints
 from dataclasses import dataclass, field
 import dataclasses
 from typing import TYPE_CHECKING
@@ -249,7 +249,7 @@ class ConfigLoader(IConfigProvider):
         except (NameError, TypeError):
             type_hints = {}
 
-        for f in dataclasses.fields(dc_type):
+        for f in dataclasses.fields(cast(Any, dc_type)):
             if f.name in section:
                 value = section[f.name]
                 field_path = ".".join(part for part in (field_prefix, f.name) if part)

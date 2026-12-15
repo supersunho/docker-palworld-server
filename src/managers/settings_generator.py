@@ -26,7 +26,7 @@ class SettingsGenerator:
         self.default_settings_path = self.server_path / "DefaultPalWorldSettings.ini"
         self.default_engine_path = self.server_path / "DefaultEngine.ini"
 
-        self._default_settings_cache = None
+        self._default_settings_cache: Optional[Dict[str, str]] = None
 
     def generate_server_settings(self) -> str:
         """Generate Palworld server settings content as string"""
@@ -206,7 +206,7 @@ class SettingsGenerator:
 
     def _extract_option_settings(self, content: str) -> Dict[str, str]:
         """Extract OptionSettings values from DefaultPalWorldSettings.ini content"""
-        defaults = {}
+        defaults: Dict[str, str] = {}
 
         try:
             pattern = r"OptionSettings=\(([^)]+)\)"

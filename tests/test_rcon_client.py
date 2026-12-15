@@ -319,9 +319,9 @@ class TestRconBackoff:
         rcon_client._retry_delay = 2.0
         rcon_client._MAX_BACKOFF_SECONDS = 10.0
         # Exponential growth up to cap, then plateau.
-        assert rcon_client._backoff_for(0) == 2.0   # 2 * 1
-        assert rcon_client._backoff_for(1) == 4.0   # 2 * 2
-        assert rcon_client._backoff_for(2) == 8.0   # 2 * 4
+        assert rcon_client._backoff_for(0) == 2.0  # 2 * 1
+        assert rcon_client._backoff_for(1) == 4.0  # 2 * 2
+        assert rcon_client._backoff_for(2) == 8.0  # 2 * 4
         assert rcon_client._backoff_for(3) == 10.0  # would be 16, capped
         assert rcon_client._backoff_for(10) == 10.0
 

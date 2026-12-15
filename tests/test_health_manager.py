@@ -183,11 +183,13 @@ class TestHealthManagerMonitoring:
                 raise asyncio.CancelledError()
             return result
 
-        with patch.object(manager, "perform_health_check", side_effect=mock_check), \
-             patch.object(manager, "_update_health_history") as mock_hist, \
-             patch.object(manager, "_handle_health_result") as mock_handle, \
-             patch.object(manager, "_notify_health_status") as mock_notify, \
-             patch("src.utils.health_manager.asyncio.sleep", new_callable=AsyncMock):
+        with (
+            patch.object(manager, "perform_health_check", side_effect=mock_check),
+            patch.object(manager, "_update_health_history") as mock_hist,
+            patch.object(manager, "_handle_health_result") as mock_handle,
+            patch.object(manager, "_notify_health_status") as mock_notify,
+            patch("src.utils.health_manager.asyncio.sleep", new_callable=AsyncMock),
+        ):
             await manager._monitoring_loop()
 
         assert call_count == 3
@@ -206,8 +208,10 @@ class TestHealthManagerMonitoring:
                 raise RuntimeError("boom")
             raise asyncio.CancelledError()
 
-        with patch.object(manager, "perform_health_check", side_effect=mock_check), \
-             patch("src.utils.health_manager.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+        with (
+            patch.object(manager, "perform_health_check", side_effect=mock_check),
+            patch("src.utils.health_manager.asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+        ):
             await manager._monitoring_loop()
 
         mock_sleep.assert_any_await(10)
@@ -217,11 +221,16 @@ class TestHealthManagerMonitoring:
         """Lines 82-94: perform_health_check parses JSON from subprocess."""
         health_data = {"overall_status": "healthy", "cpu_usage": 45.0}
         mock_proc = MagicMock()
-        mock_proc.communicate = AsyncMock(return_value=(b'{"overall_status":"healthy","cpu_usage":45.0}', b""))
+        mock_proc.communicate = AsyncMock(
+            return_value=(b'{"overall_status":"healthy","cpu_usage":45.0}', b"")
+        )
         mock_proc.returncode = 0
 
-        with patch("src.utils.health_manager.asyncio.create_subprocess_exec",
-                   new_callable=AsyncMock, return_value=mock_proc):
+        with patch(
+            "src.utils.health_manager.asyncio.create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=mock_proc,
+        ):
             result = await manager.perform_health_check()
 
         assert result["check_success"] is True
@@ -235,10 +244,18 @@ class TestHealthManagerMonitoring:
         mock_proc.kill = MagicMock()
         mock_proc.wait = AsyncMock()
 
-        with patch("src.utils.health_manager.asyncio.create_subprocess_exec",
-                   new_callable=AsyncMock, return_value=mock_proc), \
-             patch("src.utils.health_manager.asyncio.wait_for",
-                   new_callable=AsyncMock, side_effect=asyncio.TimeoutError()):
+        with (
+            patch(
+                "src.utils.health_manager.asyncio.create_subprocess_exec",
+                new_callable=AsyncMock,
+                return_value=mock_proc,
+            ),
+            patch(
+                "src.utils.health_manager.asyncio.wait_for",
+                new_callable=AsyncMock,
+                side_effect=asyncio.TimeoutError(),
+            ),
+        ):
             result = await manager.perform_health_check()
 
         assert result["check_success"] is False
@@ -252,8 +269,11 @@ class TestHealthManagerMonitoring:
         mock_proc.communicate = AsyncMock(return_value=(b"", b"healthcheck failed"))
         mock_proc.returncode = 1
 
-        with patch("src.utils.health_manager.asyncio.create_subprocess_exec",
-                   new_callable=AsyncMock, return_value=mock_proc):
+        with patch(
+            "src.utils.health_manager.asyncio.create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=mock_proc,
+        ):
             result = await manager.perform_health_check()
 
         assert result["check_success"] is False
@@ -267,8 +287,11 @@ class TestHealthManagerMonitoring:
         mock_proc.communicate = AsyncMock(return_value=(b"not json", b""))
         mock_proc.returncode = 0
 
-        with patch("src.utils.health_manager.asyncio.create_subprocess_exec",
-                   new_callable=AsyncMock, return_value=mock_proc):
+        with patch(
+            "src.utils.health_manager.asyncio.create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=mock_proc,
+        ):
             result = await manager.perform_health_check()
 
         assert result["check_success"] is False
@@ -308,7 +331,9 @@ class TestHealthManagerResultHandling:
         mock_notifier.__aenter__ = AsyncMock(return_value=mock_notifier)
         mock_notifier.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier):
+        with patch(
+            "src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier
+        ):
             await manager._notify_health_status({"overall_status": "critical"})
 
         mock_notifier.notify_error.assert_called_once()
@@ -322,7 +347,9 @@ class TestHealthManagerResultHandling:
         mock_notifier.__aenter__ = AsyncMock(return_value=mock_notifier)
         mock_notifier.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier):
+        with patch(
+            "src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier
+        ):
             await manager._notify_health_status({"overall_status": "critical"})
 
         mock_notifier.notify_error.assert_called_once()
@@ -338,7 +365,9 @@ class TestHealthManagerResultHandling:
         mock_notifier.enabled = True
         mock_notifier.notify_error = AsyncMock()
 
-        with patch("src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier):
+        with patch(
+            "src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier
+        ):
             await manager._notify_health_status({"overall_status": "healthy"})
 
         mock_notifier.notify_error.assert_not_awaited()
@@ -353,7 +382,9 @@ class TestHealthManagerResultHandling:
         mock_notifier.__aenter__ = AsyncMock(return_value=mock_notifier)
         mock_notifier.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier):
+        with patch(
+            "src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier
+        ):
             await manager._notify_health_status({"overall_status": "unhealthy"})
 
         mock_notifier.notify_error.assert_called_once()
@@ -369,7 +400,9 @@ class TestHealthManagerResultHandling:
         mock_notifier.__aenter__ = AsyncMock(return_value=mock_notifier)
         mock_notifier.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier):
+        with patch(
+            "src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier
+        ):
             await manager._notify_health_status({"overall_status": "healthy"})
 
         mock_notifier.notify_error.assert_called_once()
@@ -378,8 +411,10 @@ class TestHealthManagerResultHandling:
     @pytest.mark.asyncio
     async def test_notify_import_error_swallows(self, manager):
         """Lines 172-173: ImportError from discord notifier is silently ignored."""
-        with patch("src.notifications.discord_notifier.get_discord_notifier",
-                   side_effect=ImportError("no discord")):
+        with patch(
+            "src.notifications.discord_notifier.get_discord_notifier",
+            side_effect=ImportError("no discord"),
+        ):
             await manager._notify_health_status({"overall_status": "critical"})
         # No exception means the ImportError path was exercised
 
@@ -392,8 +427,13 @@ class TestHealthManagerResultHandling:
         mock_notifier.__aenter__ = AsyncMock(return_value=mock_notifier)
         mock_notifier.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("src.notifications.discord_notifier.get_discord_notifier", return_value=mock_notifier), \
-             patch.object(manager, "logger", new_callable=MagicMock) as mock_logger:
+        with (
+            patch(
+                "src.notifications.discord_notifier.get_discord_notifier",
+                return_value=mock_notifier,
+            ),
+            patch.object(manager, "logger", new_callable=MagicMock) as mock_logger,
+        ):
             await manager._notify_health_status({"overall_status": "critical"})
 
         mock_logger.error.assert_called_once()
@@ -426,6 +466,7 @@ class TestHealthManagerRecoveryFunctions:
     async def test_get_health_manager_singleton(self, palworld_config):
         """get_health_manager creates an alert-only singleton without callbacks."""
         import src.utils.health_manager as hm_mod
+
         original = hm_mod._health_manager
         hm_mod._health_manager = None
 
@@ -443,6 +484,7 @@ class TestHealthManagerRecoveryFunctions:
     async def test_get_health_manager_with_config(self, palworld_config):
         """Lines 183-193: Passing config avoids get_config() call."""
         import src.utils.health_manager as hm_mod
+
         original = hm_mod._health_manager
         hm_mod._health_manager = None
 
@@ -461,8 +503,10 @@ class TestHealthManagerMain:
         """Lines 355-359: KeyboardInterrupt during config load logs and exits."""
         logger = MagicMock()
 
-        with patch("src.config_loader.get_config", side_effect=KeyboardInterrupt), \
-             patch("src.utils.health_manager.get_logger", return_value=logger):
+        with (
+            patch("src.config_loader.get_config", side_effect=KeyboardInterrupt),
+            patch("src.utils.health_manager.get_logger", return_value=logger),
+        ):
             health_manager_module.main()
 
         logger.info.assert_called_once_with("Health monitor stopped")
@@ -473,9 +517,11 @@ class TestHealthManagerMain:
         error = RuntimeError("config failed")
         logger = MagicMock()
 
-        with patch("src.config_loader.get_config", side_effect=error), \
-             patch("src.utils.health_manager.get_logger", return_value=logger), \
-             pytest.raises(RuntimeError, match="config failed"):
+        with (
+            patch("src.config_loader.get_config", side_effect=error),
+            patch("src.utils.health_manager.get_logger", return_value=logger),
+            pytest.raises(RuntimeError, match="config failed"),
+        ):
             health_manager_module.main()
 
         logger.error.assert_called_once_with("Health monitor failed: %s", error)
@@ -511,7 +557,9 @@ class TestHealthManagerMain:
             patch("src.config_loader.get_config", return_value=palworld_config),
             patch.object(health_manager_module, "get_health_manager", return_value=manager),
             patch.object(health_manager_module, "get_logger", return_value=logger),
-            patch.object(health_manager_module.asyncio, "sleep", new_callable=AsyncMock) as mock_sleep,
+            patch.object(
+                health_manager_module.asyncio, "sleep", new_callable=AsyncMock
+            ) as mock_sleep,
         ):
             health_manager_module.main()
 

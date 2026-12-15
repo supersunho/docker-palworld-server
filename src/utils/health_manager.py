@@ -116,7 +116,7 @@ class HealthManager:
             if process.returncode == 0:
                 import json
 
-                health_data = json.loads(stdout.decode("utf-8"))
+                health_data: Dict[str, Any] = json.loads(stdout.decode("utf-8"))
                 health_data["check_success"] = True
                 return health_data
             else:

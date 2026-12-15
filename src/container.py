@@ -3,7 +3,7 @@
 Simple dependency injection container
 """
 
-from typing import TypeVar, Type, Dict, Any, Optional
+from typing import TypeVar, Type, Dict, Any, Optional, cast
 from dataclasses import dataclass, field
 
 T = TypeVar("T")
@@ -41,7 +41,7 @@ class ServiceContainer:
         if interface not in self._services:
             raise KeyError(f"No service registered for interface: {interface}")
 
-        return self._services[interface]
+        return cast(T, self._services[interface])
 
     def has_service(self, interface: Type[T]) -> bool:
         """

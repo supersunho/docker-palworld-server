@@ -232,9 +232,7 @@ class TestWebhookRedaction:
         # Simulate Discord's response containing the URL inside the error.
         mock_response = MagicMock()
         mock_response.status = 400
-        mock_response.text = AsyncMock(
-            return_value=f"Webhook {secret} returned 400: invalid"
-        )
+        mock_response.text = AsyncMock(return_value=f"Webhook {secret} returned 400: invalid")
 
         cm = MagicMock()
         cm.__aenter__ = AsyncMock(return_value=mock_response)
@@ -251,9 +249,9 @@ class TestWebhookRedaction:
         # webhook + error fields must be redacted
         for key in ("webhook", "error"):
             assert key in call_kwargs, f"missing field {key}"
-            assert "SECRET_TOKEN_VALUE" not in str(call_kwargs[key]), (
-                f"webhook token leaked via {key}: {call_kwargs[key]}"
-            )
+            assert "SECRET_TOKEN_VALUE" not in str(
+                call_kwargs[key]
+            ), f"webhook token leaked via {key}: {call_kwargs[key]}"
             assert "***" in str(call_kwargs[key])
 
     @pytest.mark.asyncio

@@ -32,8 +32,8 @@ class RconClient:
         self.host = config.rcon.host
         self.port = config.rcon.port
         self.password = config.server.admin_password
-        self._retry_count = 3
-        self._retry_delay = 2.0
+        self._retry_count: int = 3
+        self._retry_delay: float = 2.0
         self._is_connected = False
         # Reachability probe state. ``_last_probe_at`` is the wall-clock time
         # of the most recent probe; ``_last_probe_success`` records whether
@@ -128,8 +128,9 @@ class RconClient:
                 stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
 
                 duration_ms = (time.time() - start_time) * 1000
+                returncode = process.returncode if process.returncode is not None else 1
 
-                if process.returncode == 0:
+                if returncode == 0:
                     response = stdout.decode("utf-8").strip()
                     log_api_call(
                         self.logger, f"rcon:{command}", 200, duration_ms, attempt=attempt + 1
@@ -140,7 +141,7 @@ class RconClient:
                     log_api_call(
                         self.logger,
                         f"rcon:{command}",
-                        process.returncode,
+                        returncode,
                         duration_ms,
                         attempt=attempt + 1,
                         error=error_msg,
@@ -169,7 +170,8 @@ class RconClient:
         :attr:`_MAX_BACKOFF_SECONDS` so a single command cannot block
         indefinitely even if a future tuning raises ``_retry_count``.
         """
-        return min(self._retry_delay * (2**attempt), self._MAX_BACKOFF_SECONDS)
+        retry_delay: float = self._retry_delay
+        return min(retry_delay * (2.0**attempt), self._MAX_BACKOFF_SECONDS)
 
     async def get_server_info(self) -> Optional[str]:
         """Get server information"""
