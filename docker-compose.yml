@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
     palworld-server:
         image: supersunho/palworld-server:latest

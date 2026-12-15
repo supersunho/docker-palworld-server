@@ -1,8 +1,8 @@
 import subprocess
 from pathlib import Path
 
-import yaml
 import pytest
+import yaml
 
 pytestmark = pytest.mark.integration
 
@@ -10,11 +10,17 @@ pytestmark = pytest.mark.integration
 ROOT = Path(__file__).parents[1]
 COMPOSE_FILE = ROOT / "docker-compose.yml"
 VALIDATOR = ROOT / "scripts" / "validate_env_files.sh"
+ORPHANED_MONITORING_PATHS = (
+    ROOT / "docker" / "prometheus",
+    ROOT / "docker" / "grafana",
+    ROOT / ".env.grafana.example",
+)
 
 
 def tracked_paths() -> list[str]:
     output = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True)
-    return output.splitlines()
+    # Ignore entries deleted in the working tree until the deletion is committed.
+    return [path for path in output.splitlines() if (ROOT / path).exists()]
 
 
 def write_env_files(tmp_path: Path, *, admin_password: str = "ci-admin-secret") -> None:
@@ -31,17 +37,11 @@ def write_env_files(tmp_path: Path, *, admin_password: str = "ci-admin-secret") 
         + "\n",
         encoding="utf-8",
     )
-    (tmp_path / ".env.grafana").write_text(
-        "GF_SECURITY_ADMIN_USER=admin\n"
-        "GF_SECURITY_ADMIN_PASSWORD=ci-grafana-secret\n"
-        "GF_INSTALL_PLUGINS=\n",
-        encoding="utf-8",
-    )
 
 
 def run_validator(tmp_path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(VALIDATOR), ".env.palworld", ".env.grafana"],
+        ["bash", str(VALIDATOR), ".env.palworld"],
         cwd=tmp_path,
         text=True,
         capture_output=True,
@@ -54,13 +54,18 @@ def test_tracked_hidden_entries_are_repository_files_only() -> None:
 
     assert hidden_entries == {
         ".dockerignore",
-        ".env.grafana.example",
         ".env.palworld.example",
         ".github",
         ".gitignore",
         ".pre-commit-config.yaml",
     }
     assert not any(path == "docs" or path.startswith("docs/") for path in tracked_paths())
+
+
+def test_compose_has_no_top_level_version() -> None:
+    compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+
+    assert "version" not in compose
 
 
 def test_compose_uses_isolated_env_files_without_inline_environment() -> None:
@@ -72,21 +77,15 @@ def test_compose_uses_isolated_env_files_without_inline_environment() -> None:
     assert "environment" not in palworld
 
 
+def test_orphaned_monitoring_files_are_absent() -> None:
+    for path in ORPHANED_MONITORING_PATHS:
+        assert not path.exists(), f"{path} should have been removed"
+
+
 def test_palworld_template_does_not_contain_grafana_credentials() -> None:
     lines = ROOT.joinpath(".env.palworld.example").read_text(encoding="utf-8").splitlines()
 
     assert not any(line.startswith(("GRAFANA_", "GF_")) for line in lines)
-
-
-def test_grafana_template_uses_only_native_grafana_names() -> None:
-    lines = ROOT.joinpath(".env.grafana.example").read_text(encoding="utf-8").splitlines()
-    keys = {line.split("=", 1)[0] for line in lines if "=" in line}
-
-    assert keys == {
-        "GF_SECURITY_ADMIN_USER",
-        "GF_SECURITY_ADMIN_PASSWORD",
-        "GF_INSTALL_PLUGINS",
-    }
 
 
 def test_env_validator_accepts_complete_isolated_files(tmp_path: Path) -> None:
@@ -114,22 +113,16 @@ def test_env_validator_rejects_missing_required_value_without_secret_output(
 
 
 def test_env_validator_rejects_missing_env_file(tmp_path: Path) -> None:
-    (tmp_path / ".env.grafana").write_text(
-        "GF_SECURITY_ADMIN_PASSWORD=ci-grafana-secret\n",
-        encoding="utf-8",
-    )
-
     result = run_validator(tmp_path)
 
     assert result.returncode != 0
     assert ".env.palworld" in result.stderr
 
 
-def test_env_validator_accepts_grafana_keys_in_palworld_file(tmp_path: Path) -> None:
-    """Grafana keys are now accepted (validator only checks palworld)."""
+def test_env_validator_accepts_extra_keys_in_palworld_file(tmp_path: Path) -> None:
     write_env_files(tmp_path)
     with (tmp_path / ".env.palworld").open("a", encoding="utf-8") as file:
-        file.write("GF_SECURITY_ADMIN_PASSWORD=ci-grafana-secret\n")
+        file.write("EXTRA_SETTING=value\n")
 
     result = run_validator(tmp_path)
 
