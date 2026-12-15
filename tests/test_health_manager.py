@@ -27,17 +27,27 @@ class TestHealthManager:
         assert t.check_interval == 30
 
     def test_initial_state(self, manager):
-        """FS-21.1: Initial health state."""
+        """FS-21.1: Initial health state (alert-only, no recovery machinery)."""
         assert manager.consecutive_failures == 0
         assert manager.last_check_time is None
         assert len(manager.health_history) == 0
-        assert manager.recovery_enabled is True
+        assert not hasattr(manager, "recovery_enabled")
+        assert not hasattr(manager, "recovery_callbacks")
 
-    def test_register_recovery_callback(self, manager):
-        """FS-21.1.2: Callback registration."""
-        cb = lambda x: None
-        manager.register_recovery_callback(cb)
-        assert cb in manager.recovery_callbacks
+    @pytest.mark.asyncio
+    async def test_failures_at_threshold_are_not_reset(self, manager):
+        """R13: threshold failures stay counted; health is alert-only."""
+        for _ in range(manager.max_consecutive_failures + 2):
+            await manager._handle_health_result({"overall_status": "critical"})
+
+        assert manager.consecutive_failures == manager.max_consecutive_failures + 2
+        assert not hasattr(manager, "_trigger_recovery")
+        assert not hasattr(manager, "register_recovery_callback")
+
+    def test_module_has_no_recovery_stubs(self):
+        """R13: automatic recovery stubs are removed."""
+        assert not hasattr(health_manager_module, "restart_server_recovery")
+        assert not hasattr(health_manager_module, "clear_cache_recovery")
 
     def test_get_health_summary_empty(self, manager):
         """FS-21.1.3: Empty history returns unknown."""
@@ -73,13 +83,15 @@ class TestHealthManager:
         assert manager.consecutive_failures == 0
 
     def test_get_health_summary_after_checks(self, manager):
-        """FS-21.1.3: Summary with data."""
+        """FS-21.1.3: Summary with data (alert-only, no recovery key)."""
         manager._update_health_history({"overall_status": "healthy", "check_success": True})
         manager._update_health_history({"overall_status": "healthy", "check_success": True})
         summary = manager.get_health_summary()
         assert summary["current_status"] == "healthy"
         assert summary["health_percentage"] == 100.0
         assert summary["total_checks"] == 2
+        assert summary["alert_only"] is True
+        assert "recovery_enabled" not in summary
 
     def test_supervisor_loop_notifies_each_result(self, palworld_config):
         """F-04: Supervisor checks notify through the existing helper."""
@@ -264,7 +276,7 @@ class TestHealthManagerMonitoring:
 
 
 class TestHealthManagerResultHandling:
-    """Coverage for _handle_health_result, _trigger_recovery, _notify_health_status (lines 98-134)."""
+    """Coverage for _handle_health_result and _notify_health_status."""
 
     @pytest.fixture
     def manager(self, palworld_config):
@@ -281,52 +293,6 @@ class TestHealthManagerResultHandling:
         """Lines 120-134: 'healthy' after failures logs restoration and resets."""
         manager.consecutive_failures = 2
         await manager._handle_health_result({"overall_status": "healthy", "check_success": True})
-        assert manager.consecutive_failures == 0
-
-    @pytest.mark.asyncio
-    async def test_trigger_recovery_calls_async_callbacks(self, manager):
-        """Lines 136-152: _trigger_recovery awaits async callbacks."""
-        cb = AsyncMock()
-        manager.recovery_callbacks.append(cb)
-        manager.consecutive_failures = 3
-        result = {"overall_status": "critical"}
-
-        await manager._trigger_recovery(result)
-        cb.assert_awaited_once_with(result)
-        assert manager.consecutive_failures == 0
-
-    @pytest.mark.asyncio
-    async def test_trigger_recovery_calls_sync_callbacks(self, manager):
-        """Lines 136-152: _trigger_recovery calls sync callbacks directly."""
-        cb = MagicMock()
-        manager.recovery_callbacks.append(cb)
-        manager.consecutive_failures = 3
-
-        await manager._trigger_recovery({"overall_status": "critical"})
-        cb.assert_called_once()
-        assert manager.consecutive_failures == 0
-
-    @pytest.mark.asyncio
-    async def test_trigger_recovery_callback_exception_continues(self, manager):
-        """Lines 140-142: Exception in one callback doesn't stop others."""
-        bad_cb = MagicMock(side_effect=RuntimeError("bad"))
-        good_cb = MagicMock()
-        manager.recovery_callbacks.extend([bad_cb, good_cb])
-        manager.consecutive_failures = 3
-
-        await manager._trigger_recovery({"overall_status": "critical"})
-        bad_cb.assert_called_once()
-        good_cb.assert_called_once()
-        assert manager.consecutive_failures == 0
-
-    @pytest.mark.asyncio
-    async def test_trigger_recovery_outer_exception_preserves_count(self, manager):
-        """Lines 149-152: Even with callback exceptions, recovery completes and resets count."""
-        manager.recovery_callbacks = [MagicMock(side_effect=RuntimeError("boom"))]
-        manager.consecutive_failures = 3
-
-        await manager._trigger_recovery({"overall_status": "critical"})
-        # Inner try catches callback errors; outer try completes, reset runs
         assert manager.consecutive_failures == 0
 
     @pytest.mark.asyncio
@@ -440,17 +406,12 @@ class TestHealthManagerRootCauseAnalysis:
     - Lines 53-60 (start_monitoring): (c) async task creation; covered by mocking asyncio.create_task
     - Lines 69-78 (_monitoring_loop): (c) async loop with sleep; covered by mocking perform_health_check + asyncio.sleep
     - Lines 82-94 (perform_health_check): (c) subprocess exec; covered by mocking asyncio.create_subprocess_exec
-    - Lines 98-134 (_handle/_trigger/_notify): (a) missing test cases for recovery trigger, notification branching; covered by direct method tests with mocks
-    - Lines 170 (restart_server_recovery except): (b) dead code — try block only logs, never raises
-    - Lines 180-203 (get_health_manager + main): (a) missing singleton and entry point tests; covered
-    - Lines 207-242, 269-277, 282-293, 303-311 (main body): (a) main() paths not exercised; covered via mocking get_config/perform_health_check/event loop
-    - Lines 276-277, 292-293 (_run re-raise): (b) dead code — unreachable in test context
-    - Lines 355-359 (main __name__ guard): (b) dead code — never true under pytest
+    - _handle_health_result / _notify_health_status: (a) missing test cases for notification branching; covered by direct method tests with mocks
+    - get_health_manager + main: (a) missing singleton and entry point tests; covered
 
-    Remaining uncovered (7 lines, all category (b) defensive/dead code):
-    - Line 170: except in restart_server_recovery (try body only logs, cannot raise)
-    - Lines 202-203: except Exception re-raise in main (preceded by except KeyboardInterrupt)
-    - Lines 276-277, 292-293: raise in main _run coroutine (unreachable in test context)
+    Remaining uncovered (defensive/dead code):
+    - Lines in main() exception re-raise (unreachable in test context)
+    - __name__ guard (never true under pytest)
     """
 
     def test_analysis_complete(self):
@@ -459,23 +420,11 @@ class TestHealthManagerRootCauseAnalysis:
 
 
 class TestHealthManagerRecoveryFunctions:
-    """Coverage for module-level recovery functions and get_health_manager (lines 170, 180-203)."""
-
-    @pytest.mark.asyncio
-    async def test_restart_server_recovery_runs(self):
-        """Lines 170: restart_server_recovery executes without error."""
-        from src.utils.health_manager import restart_server_recovery
-        await restart_server_recovery({"overall_status": "critical"})
-
-    @pytest.mark.asyncio
-    async def test_clear_cache_recovery_runs(self):
-        """Lines 176-180: clear_cache_recovery executes without error."""
-        from src.utils.health_manager import clear_cache_recovery
-        await clear_cache_recovery({"overall_status": "critical"})
+    """Coverage for get_health_manager (alert-only singleton)."""
 
     @pytest.mark.asyncio
     async def test_get_health_manager_singleton(self, palworld_config):
-        """Lines 183-193: get_health_manager creates singleton with callbacks."""
+        """get_health_manager creates an alert-only singleton without callbacks."""
         import src.utils.health_manager as hm_mod
         original = hm_mod._health_manager
         hm_mod._health_manager = None
@@ -483,7 +432,7 @@ class TestHealthManagerRecoveryFunctions:
         try:
             m1 = hm_mod.get_health_manager(palworld_config)
             assert isinstance(m1, HealthManager)
-            assert len(m1.recovery_callbacks) == 2
+            assert not hasattr(m1, "recovery_callbacks")
 
             m2 = hm_mod.get_health_manager()
             assert m1 is m2

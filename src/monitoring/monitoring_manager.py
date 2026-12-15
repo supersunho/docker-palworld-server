@@ -23,6 +23,7 @@ class MonitoringManager:
         """Initialize monitoring manager"""
         self.config = config
         self.logger = get_logger("palworld.monitoring.manager")
+        self.api_manager = api_manager
 
         self.player_monitor = PlayerMonitor(config, api_manager)
         self.server_monitor = ServerMonitor(config, process_manager, api_manager)
