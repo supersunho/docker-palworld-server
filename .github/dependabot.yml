@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/"
+    target-branch: "main"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -10,14 +11,33 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
+      - "python"
       - "automated"
     commit-message:
       prefix: "chore"
       prefix-development: "chore"
       include: "scope"
+    groups:
+      pip-dev:
+        patterns:
+          - "pytest*"
+          - "black"
+          - "flake8"
+          - "mypy"
+          - "pre-commit"
+      pip-runtime:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "pytest*"
+          - "black"
+          - "flake8"
+          - "mypy"
+          - "pre-commit"
 
   - package-ecosystem: "docker"
     directory: "/"
+    target-branch: "main"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -25,13 +45,24 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+      - "automated"
+    groups:
+      docker-images:
+        patterns:
+          - "*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "main"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
     labels:
       - "ci"
+      - "dependencies"
       - "automated"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

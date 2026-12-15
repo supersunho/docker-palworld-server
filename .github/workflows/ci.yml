@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run tests with coverage
+        run: |
+          python -m pytest --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=75
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Check version consistency
+        run: python scripts/check_versions.py
+
+      - name: Type check with mypy
+        run: python -m mypy src
+
+      - name: Check formatting with black
+        run: python -m black --check src scripts tests
+
+      - name: Lint with flake8
+        run: |
+          python -m flake8 src scripts tests --max-line-length=100 --extend-ignore=E203,W503,E501,F401 --per-file-ignores="src/config/base.py:F401,F811,tests/*:F841,E731,F541"
+
+      - name: Run version consistency tests
+        run: python -m pytest tests/test_version_consistency.py -q
+
+  docker-build:
+    name: Docker build (linux/arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          push: false
+          load: true
+          tags: palworld-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  validate:
+    name: Validate workflows, Helm and Compose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.16.3
+
+      - name: Run actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
+
+      - name: Helm lint
+        run: helm lint charts/palworld-server
+
+      - name: Helm template
+        run: helm template palworld charts/palworld-server > /dev/null
+
+      - name: Validate Docker Compose config
+        run: |
+          trap 'rm -f .env.palworld' EXIT
+          cat > .env.palworld <<'EOF'
+          ADMIN_PASSWORD=ci-admin-pw
+          SERVER_NAME=ci-test
+          MAX_PLAYERS=16
+          SERVER_PORT=8211
+          REST_API_PORT=8212
+          EOF
+          docker compose config -q
