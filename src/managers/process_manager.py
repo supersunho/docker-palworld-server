@@ -70,6 +70,9 @@ class ProcessManager(IProcessManager):
         options = []
         startup_cfg = self.config.server_startup
 
+        # SERVER_PORT is the single source for the Palworld listen port.
+        options.append(f"-port={self.config.server.port}")
+
         if (
             startup_cfg.use_performance_threads
             and startup_cfg.disable_async_loading
@@ -92,7 +95,21 @@ class ProcessManager(IProcessManager):
 
         if startup_cfg.additional_options:
             additional_opts = shlex.split(startup_cfg.additional_options.strip())
-            options.extend(additional_opts)
+            filtered_opts = []
+            index = 0
+            while index < len(additional_opts):
+                opt = additional_opts[index]
+                if opt.startswith("-port="):
+                    index += 1
+                    continue
+                if opt == "-port":
+                    index += 1
+                    if index < len(additional_opts) and not additional_opts[index].startswith("-"):
+                        index += 1
+                    continue
+                filtered_opts.append(opt)
+                index += 1
+            options.extend(filtered_opts)
 
         return options
 
@@ -379,6 +396,7 @@ class ProcessManager(IProcessManager):
                 and startup_cfg.disable_async_loading
                 and startup_cfg.use_multithread_for_ds
             ),
+            "port": self.config.server.port,
             "query_port": startup_cfg.query_port,
             "public_lobby": startup_cfg.enable_public_lobby,
             "log_format": startup_cfg.log_format,

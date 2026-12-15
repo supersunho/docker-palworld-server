@@ -452,3 +452,156 @@ class TestConfigLoaderEdgeCases:
         assert loader._convert_value("off", bool, "test.bool") is False
         # int lexical -> int
         assert loader._convert_value("-5", int, "test.int") == -5
+
+    @pytest.mark.parametrize(
+        ("yaml_snippet", "field_path"),
+        [
+            ("monitoring:\n  metrics_interval: null\n", "monitoring.metrics_interval"),
+            ("server:\n  port: null\n", "server.port"),
+            ("rest_api:\n  port: null\n", "rest_api.port"),
+            ("rcon:\n  port: null\n", "rcon.port"),
+            ("server_startup:\n  query_port: null\n", "server_startup.query_port"),
+            ("backup:\n  interval_seconds: null\n", "backup.interval_seconds"),
+            ("discord:\n  events: null\n", "discord.events"),
+            ("language: null\n", "language"),
+        ],
+    )
+    def test_null_non_optional_field_raises_clear_value_error(
+        self, tmp_path, yaml_snippet, field_path
+    ):
+        config_file = tmp_path / "null_field.yaml"
+        config_file.write_text(yaml_snippet, encoding="utf-8")
+
+        with pytest.raises(ValueError, match=rf"{field_path}.*null"):
+            ConfigLoader(config_file).load_config()
+
+    def test_null_section_raises_clear_value_error(self, tmp_path):
+        config_file = tmp_path / "null_section.yaml"
+        config_file.write_text("monitoring: null\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match=r"monitoring.*null"):
+            ConfigLoader(config_file).load_config()
+
+    def test_empty_yaml_raises_clear_value_error(self, tmp_path):
+        config_file = tmp_path / "empty.yaml"
+        config_file.write_text("", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="mapping"):
+            ConfigLoader(config_file).load_config()
+
+    def test_validate_config_invalid_rcon_port(self, config_loader):
+        config = config_loader.load_config()
+        config.rcon.port = 80
+        with pytest.raises(ValueError, match="Invalid RCON port"):
+            config_loader.validate_config(config)
+
+    @pytest.mark.parametrize("port", [1023, 65536])
+    def test_validate_config_port_boundaries(self, config_loader, port):
+        for attr in ("server", "rest_api", "rcon"):
+            config = config_loader.load_config()
+            setattr(getattr(config, attr), "port", port)
+            with pytest.raises(ValueError, match="port"):
+                config_loader.validate_config(config)
+
+        config = config_loader.load_config()
+        config.server_startup.query_port = port
+        with pytest.raises(ValueError, match="Invalid query port"):
+            config_loader.validate_config(config)
+
+    def test_validate_config_invalid_dashboard_port(self, config_loader):
+        config = config_loader.load_config()
+        config.monitoring.dashboard_port = 80
+        with pytest.raises(ValueError, match="Invalid dashboard port"):
+            config_loader.validate_config(config)
+
+    @pytest.mark.parametrize(
+        ("section_path", "field", "message"),
+        [
+            ("monitoring", "metrics_interval", "Invalid metrics_interval"),
+            ("monitoring.idle_restart", "idle_minutes", "Invalid idle_minutes"),
+            ("backup", "interval_seconds", "Invalid backup interval_seconds"),
+            ("backup", "cleanup_interval", "Invalid backup cleanup_interval"),
+            ("server_startup", "startup_grace_seconds", "Invalid startup_grace_seconds"),
+        ],
+    )
+    def test_validate_config_requires_positive_intervals(
+        self, config_loader, section_path, field, message
+    ):
+        config = config_loader.load_config()
+        target = config
+        for part in section_path.split("."):
+            target = getattr(target, part)
+        setattr(target, field, 0)
+        with pytest.raises(ValueError, match=message):
+            config_loader.validate_config(config)
+
+    def test_validate_config_invalid_server_player_max_num(self, config_loader):
+        config = config_loader.load_config()
+        config.palworld_settings.ServerPlayerMaxNum = 33
+        with pytest.raises(ValueError, match="Invalid ServerPlayerMaxNum"):
+            config_loader.validate_config(config)
+
+    def test_max_players_drives_server_player_max_num_from_default_config(self, monkeypatch):
+        monkeypatch.setenv("MAX_PLAYERS", "8")
+        monkeypatch.delenv("SERVER_PLAYER_MAX_NUM", raising=False)
+        config = ConfigLoader("config/default.yaml").load_config()
+        assert config.server.max_players == 8
+        assert config.palworld_settings.ServerPlayerMaxNum == 8
+
+    def test_retired_server_player_max_num_env_does_not_override_max_players(self, monkeypatch):
+        monkeypatch.setenv("MAX_PLAYERS", "8")
+        monkeypatch.setenv("SERVER_PLAYER_MAX_NUM", "16")
+        config = ConfigLoader("config/default.yaml").load_config()
+        assert config.server.max_players == 8
+        assert config.palworld_settings.ServerPlayerMaxNum == 8
+
+    def test_default_config_resolves_packaged_file_first(self, tmp_path, monkeypatch):
+        import src.config.base as config_base
+
+        package_dir = tmp_path / "pkg" / "config"
+        package_dir.mkdir(parents=True)
+        packaged_default = package_dir / "default.yaml"
+        packaged_default.write_text(
+            "server:\n  port: 9001\n  name: Packaged\nlanguage: ko\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(config_base, "__file__", str(package_dir / "base.py"))
+
+        loader = ConfigLoader()
+
+        assert loader.config_path == packaged_default
+        config = loader.load_config()
+        assert config.server.port == 9001
+        assert config.server.name == "Packaged"
+
+    def test_default_config_falls_back_to_repo_root(self, tmp_path, monkeypatch):
+        import src.config.base as config_base
+
+        repo_root = tmp_path / "repo"
+        fake_base = repo_root / "src" / "config" / "base.py"
+        fake_base.parent.mkdir(parents=True)
+        repo_default = repo_root / "config" / "default.yaml"
+        repo_default.parent.mkdir(parents=True)
+        repo_default.write_text("server:\n  port: 9002\nlanguage: ko\n", encoding="utf-8")
+        monkeypatch.setattr(config_base, "__file__", str(fake_base))
+
+        loader = ConfigLoader()
+
+        assert loader.config_path == repo_default
+        assert loader.load_config().server.port == 9002
+
+    def test_explicit_config_path_overrides_packaged_default(self, tmp_path, monkeypatch):
+        import src.config.base as config_base
+
+        package_dir = tmp_path / "pkg" / "config"
+        package_dir.mkdir(parents=True)
+        (package_dir / "default.yaml").write_text(
+            "server:\n  port: 9001\nlanguage: ko\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(config_base, "__file__", str(package_dir / "base.py"))
+        explicit = tmp_path / "explicit.yaml"
+        explicit.write_text("server:\n  port: 9003\nlanguage: ko\n", encoding="utf-8")
+
+        loader = ConfigLoader(explicit)
+
+        assert loader.config_path == explicit
+        assert loader.load_config().server.port == 9003

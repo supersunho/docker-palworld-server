@@ -127,7 +127,32 @@ class TestProcessManager:
         startup_cfg.log_format = "text"
         startup_cfg.enable_public_lobby = False
         opts = manager._build_startup_options()
-        assert opts == ["-queryport=27015"]
+        assert opts == ["-port=8211", "-queryport=27015"]
+
+    def test_build_startup_options_includes_configured_server_port(self, manager):
+        """R7: SERVER_PORT is passed to PalServer as -port=<port>."""
+        manager.config.server.port = 9000
+        manager.config.server_startup.additional_options = ""
+        opts = manager._build_startup_options()
+        assert "-port=9000" in opts
+
+    def test_build_startup_options_deduplicates_port_from_additional_options(self, manager):
+        """Generated -port is authoritative and additional -port is dropped."""
+        manager.config.server.port = 8211
+        manager.config.server_startup.additional_options = "-port=9999 --foo=bar"
+        opts = manager._build_startup_options()
+        port_options = [opt for opt in opts if opt.startswith("-port")]
+        assert port_options == ["-port=8211"]
+        assert "--foo=bar" in opts
+
+    def test_build_startup_options_deduplicates_space_separated_port(self, manager):
+        manager.config.server.port = 8211
+        manager.config.server_startup.additional_options = "-port 9999 --baz"
+        opts = manager._build_startup_options()
+        port_options = [opt for opt in opts if opt.startswith("-port")]
+        assert port_options == ["-port=8211"]
+        assert "9999" not in opts
+        assert "--baz" in opts
 
     def test_build_server_command_path_with_spaces(self, manager):
         """SEC-3.7: Path with spaces is properly quoted via shlex.join."""
@@ -263,8 +288,8 @@ class TestProcessManager:
         startup_cfg.additional_options = ""
         summary = manager.get_startup_options_summary()
         assert summary["performance_optimization"] is False
-        assert summary["options_count"] == 1
-        assert summary["generated_options"] == ["-queryport=27015"]
+        assert summary["options_count"] == 2
+        assert summary["generated_options"] == ["-port=8211", "-queryport=27015"]
 
     def test_get_startup_options_summary(self, manager):
         """FS-10.6: Options summary returns dict."""

@@ -4,6 +4,7 @@ Settings generator for Palworld server
 Handles INI file generation from configuration objects
 """
 
+import os
 import re
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -44,6 +45,19 @@ class SettingsGenerator:
                 settings_file = self.config_dir / "PalWorldSettings.ini"
             else:
                 settings_file = output_path
+
+            if (
+                settings_file.exists()
+                and os.environ.get("DISABLE_GENERATE_SETTINGS", "false").lower() == "true"
+            ):
+                log_server_event(
+                    self.logger,
+                    "config_generate_skip",
+                    "Skipping server settings generation: file already exists and "
+                    "DISABLE_GENERATE_SETTINGS=true",
+                    settings_file=str(settings_file),
+                )
+                return True
 
             self.config_dir.mkdir(parents=True, exist_ok=True)
 
@@ -230,12 +244,22 @@ class SettingsGenerator:
 
         return value
 
+    @staticmethod
+    def _escape_ini_string(value: str) -> str:
+        """Escape characters that could break or inject INI OptionSettings."""
+        return (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+        )
+
     def _format_ini_value(self, value) -> str:
         """Format Python value for INI file"""
         if isinstance(value, bool):
             return str(value).capitalize()
         elif isinstance(value, str):
-            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+            escaped = self._escape_ini_string(value)
             return f'"{escaped}"' if value else '""'
         elif isinstance(value, (int, float)):
             return str(value)
@@ -269,7 +293,7 @@ OptionSettings=({','.join(settings_list)})"""
 
         settings = f"""[/Script/Pal.PalGameWorldSettings]
 OptionSettings=(
-    Difficulty={difficulty_cfg.level},
+    Difficulty={self._escape_ini_string(str(difficulty_cfg.level))},
     DayTimeSpeedRate={pal_cfg.day_time_speed_rate},
     NightTimeSpeedRate={pal_cfg.night_time_speed_rate},
     ExpRate={pal_cfg.exp_rate},
@@ -293,7 +317,7 @@ OptionSettings=(
     CollectionObjectHpRate={building_cfg.collection_object_hp_rate},
     CollectionObjectRespawnSpeedRate={building_cfg.collection_object_respawn_speed_rate},
     EnemyDropItemRate={building_cfg.enemy_drop_item_rate},
-    DeathPenalty={difficulty_cfg.death_penalty},
+    DeathPenalty={self._escape_ini_string(str(difficulty_cfg.death_penalty))},
     bEnablePlayerToPlayerDamage={str(gameplay_cfg.enable_player_to_player_damage).capitalize()},
     bEnableFriendlyFire={str(gameplay_cfg.enable_friendly_fire).capitalize()},
     bEnableInvaderEnemy={str(gameplay_cfg.enable_invader_enemy).capitalize()},
@@ -320,17 +344,17 @@ OptionSettings=(
     bEnableDefenseOtherGuildPlayer={str(gameplay_cfg.enable_defense_other_guild_player).capitalize()},
     CoopPlayerMaxNum={gameplay_cfg.coop_player_max_num},
     ServerPlayerMaxNum={server_cfg.max_players},
-    ServerName="{server_cfg.name}",
-    ServerDescription="{server_cfg.description}",
-    AdminPassword="{server_cfg.admin_password}",
-    ServerPassword="{server_cfg.password}",
+    ServerName="{self._escape_ini_string(str(server_cfg.name))}",
+    ServerDescription="{self._escape_ini_string(str(server_cfg.description))}",
+    AdminPassword="{self._escape_ini_string(str(server_cfg.admin_password))}",
+    ServerPassword="{self._escape_ini_string(str(server_cfg.password))}",
     PublicPort={server_cfg.port},
     PublicIP="",
     RCONEnabled={str(rcon_cfg.enabled).capitalize()},
     RCONPort={rcon_cfg.port},
-    Region="{gameplay_cfg.region}",
+    Region="{self._escape_ini_string(str(gameplay_cfg.region))}",
     bUseAuth={str(gameplay_cfg.use_auth).capitalize()},
-    BanListURL="{gameplay_cfg.banlist_url}",
+    BanListURL="{self._escape_ini_string(str(gameplay_cfg.banlist_url))}",
     RESTAPIEnabled={str(api_cfg.enabled).capitalize()},
     RESTAPIPort={api_cfg.port}
 )"""

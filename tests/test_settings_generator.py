@@ -32,6 +32,12 @@ class TestSettingsGenerator:
         assert "ServerName=" in content
         assert "Difficulty=" in content
 
+    def test_legacy_settings_escape_newlines_in_string_fields(self, generator):
+        generator.config.server.name = 'Bad\nName\r"injected"'
+        content = generator._generate_settings_content_legacy()
+        assert 'ServerName="Bad\\nName\\r\\"injected\\""' in content
+        assert "Bad\nName" not in content
+
     def test_format_ini_value_bool(self, generator):
         assert generator._format_ini_value(True) == "True"
         assert generator._format_ini_value(False) == "False"
@@ -43,6 +49,13 @@ class TestSettingsGenerator:
     def test_format_ini_value_number(self, generator):
         assert generator._format_ini_value(42) == "42"
         assert generator._format_ini_value(3.14) == "3.14"
+
+    def test_format_ini_value_escapes_newlines_quotes_and_backslashes(self, generator):
+        value = 'line1\nline2\r\nAdminPassword="injected"\\path'
+        formatted = generator._format_ini_value(value)
+        assert "\n" not in formatted
+        assert "\r" not in formatted
+        assert formatted == '"line1\\nline2\\r\\nAdminPassword=\\"injected\\"\\\\path"'
 
     def test_empty_default_settings_fallback(self, generator):
         """FS-12.2: Falls back to legacy when no default file."""
@@ -323,3 +336,44 @@ class TestSettingsGeneratorFileErrors:
                 return "custom_val"
 
         assert generator._format_ini_value(Custom()) == "custom_val"
+
+
+class TestDisableGenerateSettings:
+    """PR #26: DISABLE_GENERATE_SETTINGS preserves an existing INI."""
+
+    @pytest.fixture
+    def generator(self, palworld_config, mock_logger, tmp_path):
+        gen = SettingsGenerator(palworld_config, mock_logger)
+        gen.config_dir = tmp_path
+        return gen
+
+    def test_disable_flag_ignored_when_file_missing(self, generator, tmp_path):
+        with patch.dict("os.environ", {"DISABLE_GENERATE_SETTINGS": "true"}):
+            result = generator.write_server_settings()
+
+        ini_file = tmp_path / "PalWorldSettings.ini"
+        assert result is True
+        assert ini_file.exists()
+        assert "OptionSettings=(" in ini_file.read_text(encoding="utf-8")
+
+    def test_write_server_settings_skipped_when_disabled_and_file_exists(self, generator, tmp_path):
+        ini_file = tmp_path / "PalWorldSettings.ini"
+        ini_file.write_text("manually edited content", encoding="utf-8")
+
+        with patch.dict("os.environ", {"DISABLE_GENERATE_SETTINGS": "true"}):
+            result = generator.write_server_settings()
+
+        assert result is True
+        assert ini_file.read_text(encoding="utf-8") == "manually edited content"
+
+    def test_write_server_settings_not_skipped_when_flag_false(self, generator, tmp_path):
+        ini_file = tmp_path / "PalWorldSettings.ini"
+        ini_file.write_text("manually edited content", encoding="utf-8")
+
+        with patch.dict("os.environ", {"DISABLE_GENERATE_SETTINGS": "false"}):
+            result = generator.write_server_settings()
+
+        content = ini_file.read_text(encoding="utf-8")
+        assert result is True
+        assert content != "manually edited content"
+        assert "OptionSettings=(" in content
