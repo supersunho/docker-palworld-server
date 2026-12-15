@@ -1,9 +1,10 @@
 services:
     palworld-server:
-        image: supersunho/palworld-server:latest
+        image: ${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.10}
         container_name: palworld-server
         hostname: palworld-server
         restart: unless-stopped
+        stop_grace_period: 60s
         env_file:
             - .env.palworld
         ports:

@@ -1,3 +1,6 @@
+import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -49,6 +52,36 @@ def run_validator(tmp_path: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def run_compose_config(
+    tmp_path: Path, *, image: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env.pop("PALWORLD_IMAGE", None)
+    if image is not None:
+        env["PALWORLD_IMAGE"] = image
+    return subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.yml", "config", "--format", "json"],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def require_docker_compose() -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI is not available")
+    result = subprocess.run(
+        ["docker", "compose", "version"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.skip("docker compose is not available")
+
+
 def test_tracked_hidden_entries_are_repository_files_only() -> None:
     hidden_entries = {path.split("/", 1)[0] for path in tracked_paths() if path.startswith(".")}
 
@@ -67,6 +100,41 @@ def test_compose_has_no_top_level_version() -> None:
     compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
 
     assert "version" not in compose
+
+
+def test_compose_image_defaults_to_1_1_10_and_is_overridable() -> None:
+    compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+
+    palworld = compose["services"]["palworld-server"]
+
+    assert palworld["image"] == "${PALWORLD_IMAGE:-supersunho/palworld-server:1.1.10}"
+
+
+def test_compose_sets_60s_stop_grace_period() -> None:
+    compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+
+    palworld = compose["services"]["palworld-server"]
+
+    assert palworld["stop_grace_period"] == "60s"
+
+
+def test_compose_config_resolves_default_and_overridden_image(tmp_path: Path) -> None:
+    require_docker_compose()
+    (tmp_path / "docker-compose.yml").write_text(
+        COMPOSE_FILE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    write_env_files(tmp_path)
+
+    default_result = run_compose_config(tmp_path)
+    assert default_result.returncode == 0, default_result.stderr
+    default_service = json.loads(default_result.stdout)["services"]["palworld-server"]
+    assert default_service["image"] == "supersunho/palworld-server:1.1.10"
+    assert default_service["stop_grace_period"] in {"60s", "1m0s"}
+
+    override_result = run_compose_config(tmp_path, image="supersunho/palworld-server:1.1.9")
+    assert override_result.returncode == 0, override_result.stderr
+    override_service = json.loads(override_result.stdout)["services"]["palworld-server"]
+    assert override_service["image"] == "supersunho/palworld-server:1.1.9"
 
 
 def test_compose_uses_isolated_env_files_without_inline_environment() -> None:
