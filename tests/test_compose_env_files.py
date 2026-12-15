@@ -93,7 +93,19 @@ def test_tracked_hidden_entries_are_repository_files_only() -> None:
         ".pre-commit-config.yaml",
     }
     tracked_docs = {path for path in tracked_paths() if path == "docs" or path.startswith("docs/")}
-    assert tracked_docs == {"docs/verification-1.1.0.md"}
+    assert tracked_docs <= {"docs/verification-1.1.0.md", "docs/deployment.md"}
+    assert "docs/verification-1.1.0.md" in tracked_docs
+    assert (ROOT / "docs" / "deployment.md").is_file()
+
+
+def test_deployment_runbook_exists_and_covers_deploy_rollback_and_backup_create() -> None:
+    deployment_doc = ROOT / "docs" / "deployment.md"
+
+    assert deployment_doc.is_file()
+    content = deployment_doc.read_text(encoding="utf-8")
+    assert "deploy.sh" in content
+    assert "rollback.sh" in content
+    assert "palworld-backup create" in content
 
 
 def test_compose_has_no_top_level_version() -> None:
