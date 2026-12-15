@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "scripts" / "deploy.sh"
 ROLLBACK = ROOT / "scripts" / "rollback.sh"
 IMAGE = "supersunho/palworld-server:1.1.11"
-DIGEST = "sha256:" + "a" * 64
+DIGEST = "sha256:6ef1ce89247dabc0a6fb541f0f9b5411e7f3c0dfc46da28822ca1fb953ad27e8"
 FAKE_SECRET = "fake-admin-password-value"
 
 FAKE_DOCKER = """#!{python}
@@ -296,7 +296,7 @@ def test_scripts_have_strict_mode_and_no_debug_or_bash4_features(script: Path) -
 def test_deploy_static_safety_properties() -> None:
     text = DEPLOY.read_text(encoding="utf-8")
     assert IMAGE in text
-    assert "EXPECTED_DIGEST" in text
+    assert DIGEST in text
     assert "stop -t 60" in text
     assert "tar -czf" in text
     assert "env.palworld" in text
