@@ -5,6 +5,7 @@ Waits for REST API to be ready before starting monitoring systems
 """
 
 import asyncio
+import contextlib
 import signal
 import time
 from dataclasses import dataclass
@@ -53,6 +54,16 @@ FALLBACK_WARNING = (
     "UPDATE DEFERRED: SteamCMD recovery failed; "
     "starting existing server build (may be older)"
 )
+
+
+def _is_newer_build(latest: str | None, installed: str | None) -> bool:
+    """True only when the latest build id is newer than the installed one."""
+    if not latest or not installed:
+        return False
+    try:
+        return int(latest) > int(installed)
+    except (TypeError, ValueError):
+        return latest != installed
 
 
 async def wait_for_api_ready(manager, max_wait_time: int = 60, check_interval: int = 2) -> bool:
@@ -598,6 +609,44 @@ class PalworldServerManager:
                 recovery_attempted=False,
             )
 
+    async def check_update_available(self) -> tuple[bool, Optional[str], Optional[str]]:
+        """Read-only update check for the running server.
+
+        Compares the installed build id from the local appmanifest with the
+        latest public build id reported by SteamCMD ``app_info_print``.
+        Never downloads files or modifies the live installation. Returns
+        ``(update_available, installed_build_id, latest_build_id)``.
+        """
+        app_id = self.config.steamcmd.app_id
+        manifest_path = (
+            self.config.paths.server_dir / "steamapps" / f"appmanifest_{app_id}.acf"
+        )
+        installed = self.steamcmd_manager.read_installed_build_id(manifest_path)
+        if installed is None:
+            log_server_event(
+                self.logger,
+                "update_check_unavailable",
+                "Installed build id unavailable; skipping update check",
+                app_id=app_id,
+                manifest_path=str(manifest_path),
+            )
+            return False, None, None
+
+        latest = await self.steamcmd_manager.fetch_latest_build_id(app_id)
+        if latest is None:
+            log_server_event(
+                self.logger,
+                "update_check_unavailable",
+                "Latest build id unavailable; skipping update check",
+                app_id=app_id,
+                installed_build=installed,
+            )
+            return False, installed, None
+
+        if _is_newer_build(latest, installed):
+            return True, installed, latest
+        return False, installed, latest
+
     def is_server_running(self) -> bool:
         """Check if server is currently running"""
         return self.process_manager.is_server_running()
@@ -833,12 +882,18 @@ async def _run_manager(config, shutdown_event):
                 )
                 print("Config hot-reload watcher started (30s polling)")
 
+            update_check_task: Optional[asyncio.Task] = None
             try:
                 # Start update-check background task if enabled
                 if manager.config.steamcmd.check_version_update:
 
                     async def _check_update_loop():
-                        """Periodically check for server updates and notify if found."""
+                        """Periodically check for a newer build and notify only.
+
+                        Read-only while the server runs: never downloads or
+                        modifies live install files. UPDATE_ON_START applies
+                        the update on the next server start.
+                        """
                         check_interval = 6 * 3600  # Every 6 hours
                         await asyncio.sleep(5 * 60)  # Initial delay: wait 5 min after startup
                         while True:
@@ -852,19 +907,20 @@ async def _run_manager(config, shutdown_event):
                                     "update_check",
                                     "Periodic update check started",
                                 )
-                                await manager.announce_message_any(
-                                    "Server update check in progress..."
+                                update_available, current_build, latest_build = (
+                                    await manager.check_update_available()
                                 )
-                                result = await manager.download_server_files()
-                                if result.success and result.was_updated:
+                                if update_available:
                                     log_server_event(
                                         manager.logger,
                                         "update_available",
                                         "Palworld update detected",
+                                        current_build=current_build,
+                                        latest_build=latest_build,
                                     )
                                     # Notify in-game via RCON
                                     await manager.announce_message_any(
-                                        "A new Palworld update has been downloaded. "
+                                        "A new Palworld update is available. "
                                         "It will be applied on next server restart."
                                     )
                                     # Notify via Discord
@@ -874,29 +930,11 @@ async def _run_manager(config, shutdown_event):
                                     if discord and discord.enabled:
                                         async with discord as notifier:
                                             await notifier.notify_update_available(
-                                                current_version="current",
-                                                new_version="new",
+                                                current_version=current_build or "current",
+                                                new_version=latest_build or "new",
                                                 language=manager.config.language,
                                             )
-                                elif result.fallback_used:
-                                    # BOOT-04/D-09..D-11: recovery failed and we
-                                    # start an existing (possibly older) build.
-                                    # Deferred update: no restart, no in-game/
-                                    # Discord announcement; retried next cycle.
-                                    log_server_event(
-                                        manager.logger,
-                                        "update_fallback",
-                                        FALLBACK_WARNING,
-                                    )
-                                elif result.can_start is False:
-                                    # No startable build remains: fatal outcome.
-                                    # Do not announce an update.
-                                    log_server_event(
-                                        manager.logger,
-                                        "update_fatal",
-                                        "Update failed; no startable build remains (fatal)",
-                                    )
-                                elif result.success and not result.was_updated:
+                                else:
                                     log_server_event(
                                         manager.logger,
                                         "update_noop",
@@ -910,7 +948,7 @@ async def _run_manager(config, shutdown_event):
                                 )
                             await asyncio.sleep(check_interval)
 
-                    asyncio.create_task(_check_update_loop())
+                    update_check_task = asyncio.create_task(_check_update_loop())
 
                 print("Server operational. Monitoring in progress...")
 
@@ -945,6 +983,11 @@ async def _run_manager(config, shutdown_event):
             except KeyboardInterrupt:
                 print("Received shutdown signal...")
                 await manager.stop_server("Server shutdown requested")
+            finally:
+                if update_check_task is not None and not update_check_task.done():
+                    update_check_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await update_check_task
         else:
             print("Failed to start Palworld server")
             return 1
