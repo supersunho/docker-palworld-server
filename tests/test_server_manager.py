@@ -1458,3 +1458,241 @@ class TestSteamcmdRecoveryTransaction:
         assert r2.was_updated is False
         assert r2.can_start is False
         assert r2.fallback_used is False
+
+
+class TestGracefulShutdown:
+    """Graceful shutdown regression tests."""
+
+    @pytest.mark.asyncio
+    async def test_aexit_stops_server_before_cleaning_up_api_clients(self):
+        mgr = object.__new__(PalworldServerManager)
+        order = []
+
+        class Facade:
+            async def cleanup_clients(self):
+                order.append("cleanup_clients")
+
+        class ProcessManagerStub:
+            def is_server_running(self):
+                return True
+
+        class MonitoringStub:
+            async def stop_monitoring(self):
+                order.append("stop_monitoring")
+
+        class BackupStub:
+            async def stop_backup_scheduler(self):
+                order.append("stop_backup_scheduler")
+
+        async def stop_server(message):
+            order.append("stop_server")
+
+        mgr.api_facade = Facade()
+        mgr.process_manager = ProcessManagerStub()
+        mgr.monitoring_manager = MonitoringStub()
+        mgr.stop_server = stop_server
+        mgr._backup_manager = BackupStub()
+
+        await mgr.__aexit__(None, None, None)
+
+        assert order.index("stop_server") < order.index("cleanup_clients")
+        assert order[-1] == "cleanup_clients"
+        assert "stop_monitoring" in order
+        assert "stop_backup_scheduler" in order
+
+
+class TestShutdownSignals:
+    """Req 1/5: graceful SIGTERM/SIGINT handling and no SIGHUP reload."""
+
+    def test_install_and_remove_shutdown_signal_handlers(self):
+        import signal
+        import src.server_manager as sm
+
+        class FakeLoop:
+            def __init__(self):
+                self.handlers = {}
+                self.removed = []
+
+            def add_signal_handler(self, sig, callback, *args):
+                self.handlers[sig] = (callback, args)
+
+            def remove_signal_handler(self, sig):
+                self.removed.append(sig)
+                return True
+
+        loop = FakeLoop()
+        shutdown_event = asyncio.Event()
+        installed = sm._install_shutdown_signal_handlers(loop, shutdown_event)
+
+        assert set(installed) == {signal.SIGTERM, signal.SIGINT}
+        assert set(loop.handlers) == {signal.SIGTERM, signal.SIGINT}
+        callback, args = loop.handlers[signal.SIGTERM]
+        callback(*args)
+        assert shutdown_event.is_set()
+
+        sm._remove_shutdown_signal_handlers(loop, installed)
+        assert set(loop.removed) == {signal.SIGTERM, signal.SIGINT}
+
+    @pytest.mark.asyncio
+    async def test_async_main_sigterm_triggers_graceful_stop(self, monkeypatch):
+        import src.server_manager as sm
+
+        running = [True]
+        manager = MagicMock()
+        manager.__aenter__ = AsyncMock(return_value=manager)
+        manager.__aexit__ = AsyncMock(return_value=False)
+        manager.generate_server_settings = MagicMock(return_value=True)
+        manager.generate_engine_settings = MagicMock(return_value=True)
+        manager.start_server_with_verification = AsyncMock(return_value=True)
+        manager.get_overall_status = MagicMock(
+            return_value={
+                "monitoring": {"monitoring_active": True},
+                "startup_completed": True,
+            }
+        )
+        manager.is_server_running = MagicMock(side_effect=lambda: running[0])
+        stopped_messages = []
+
+        async def stop_server(message):
+            stopped_messages.append(message)
+            running[0] = False
+            return True
+
+        manager.stop_server = AsyncMock(side_effect=stop_server)
+        manager.logger = MagicMock()
+        manager.config = MagicMock()
+        manager.config.monitoring.mode = "none"
+        manager.config.steamcmd.check_version_update = False
+
+        config = MagicMock()
+        config.server.name = "Test"
+        config.server.port = 8211
+        config.server.max_players = 32
+        config.monitoring.log_level = "info"
+        config.monitoring.log_format_style = "plain"
+        config.monitoring.mode = "none"
+        config.paths.log_dir = "logs"
+        config.steamcmd.update_on_start = False
+        config.steamcmd.check_version_update = False
+
+        captured_events = []
+
+        def fake_install(loop, event):
+            captured_events.append(event)
+            return []
+
+        monkeypatch.setattr(sm, "get_config", lambda: config)
+        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
+        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
+        monkeypatch.setattr(
+            sm, "_install_shutdown_signal_handlers", fake_install, raising=False
+        )
+
+        task = asyncio.create_task(sm._async_main())
+        for _ in range(100):
+            await asyncio.sleep(0)
+            if captured_events:
+                break
+        assert captured_events, "signal handlers were not installed"
+        captured_events[0].set()
+        exit_code = await asyncio.wait_for(task, timeout=2)
+
+        assert exit_code == 0
+        assert stopped_messages == ["Server shutdown requested"]
+
+    @pytest.mark.asyncio
+    async def test_config_watcher_callback_reloads_in_process_without_signal(
+        self, monkeypatch
+    ):
+        import src.server_manager as sm
+
+        manager = MagicMock()
+        manager.__aenter__ = AsyncMock(return_value=manager)
+        manager.__aexit__ = AsyncMock(return_value=False)
+        manager.generate_server_settings = MagicMock(return_value=True)
+        manager.generate_engine_settings = MagicMock(return_value=True)
+        manager.start_server_with_verification = AsyncMock(return_value=True)
+        manager.get_overall_status = MagicMock(
+            return_value={
+                "monitoring": {"monitoring_active": True},
+                "startup_completed": True,
+            }
+        )
+        manager.is_server_running = MagicMock(return_value=True)
+        manager.stop_server = AsyncMock(return_value=True)
+        manager.logger = MagicMock()
+        manager.process_manager = MagicMock()
+        manager.process_manager.reload_config = AsyncMock(return_value=True)
+        manager.config = MagicMock()
+        manager.config.monitoring.mode = "logs"
+        manager.config.steamcmd.check_version_update = False
+        manager.config_manager = MagicMock()
+        manager.config_manager.start_watching = AsyncMock()
+
+        config = MagicMock()
+        config.server.name = "Test"
+        config.server.port = 8211
+        config.server.max_players = 32
+        config.monitoring.log_level = "info"
+        config.monitoring.log_format_style = "plain"
+        config.monitoring.mode = "logs"
+        config.paths.log_dir = "logs"
+        config.steamcmd.update_on_start = False
+        config.steamcmd.check_version_update = False
+
+        captured_events = []
+
+        def fake_install(loop, event):
+            captured_events.append(event)
+            return []
+
+        monkeypatch.setattr(sm, "get_config", lambda: config)
+        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
+        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
+        monkeypatch.setattr(
+            sm, "_install_shutdown_signal_handlers", fake_install, raising=False
+        )
+
+        task = asyncio.create_task(sm._async_main())
+        try:
+            for _ in range(100):
+                await asyncio.sleep(0)
+                if manager.config_manager.start_watching.await_count and captured_events:
+                    break
+            assert manager.config_manager.start_watching.await_count
+            on_change = manager.config_manager.start_watching.call_args.kwargs["on_change"]
+            with patch("os.killpg") as mock_killpg:
+                await on_change()
+            assert not mock_killpg.called
+            assert manager.process_manager.reload_config.await_count == 0
+            assert captured_events
+            captured_events[0].set()
+        finally:
+            if captured_events:
+                captured_events[0].set()
+            else:
+                task.cancel()
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2)
+
+    def test_server_manager_source_has_no_sighup_killpg_reload(self):
+        import inspect
+        import src.server_manager as sm
+
+        source = inspect.getsource(sm)
+        assert "SIGHUP" not in source
+        assert "killpg" not in source
+
+    def test_entrypoint_shutdown_forwards_term_and_waits_without_force_kill(self):
+        import subprocess
+
+        script = Path(__file__).resolve().parents[1] / "docker" / "entrypoint.sh"
+        text = script.read_text()
+        assert "kill -KILL" not in text
+        assert "kill -9" not in text
+        assert 'kill -TERM "$SERVER_PID"' in text
+        assert "wait_for_server" in text
+        result = subprocess.run(
+            ["bash", "-n", str(script)], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr

@@ -5,6 +5,7 @@ Waits for REST API to be ready before starting monitoring systems
 """
 
 import asyncio
+import signal
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -222,17 +223,28 @@ class PalworldServerManager:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Cleanup all components"""
-        await self.api_facade.cleanup_clients()
+        """Cleanup all components.
 
+        The running server is stopped gracefully *before* API clients are
+        cleaned up so REST/RCON remain available for announce/save/shutdown.
+        """
         if hasattr(self, "monitoring_manager"):
             await self.monitoring_manager.stop_monitoring()
 
         if self.process_manager.is_server_running():
             await self.stop_server("System shutdown")
 
-        if self._backup_manager:
+        if getattr(self, "_backup_manager", None):
             await self._backup_manager.stop_backup_scheduler()
+
+        config_manager = getattr(self, "config_manager", None)
+        if config_manager is not None and hasattr(config_manager, "stop_watching"):
+            try:
+                await config_manager.stop_watching()
+            except Exception as e:
+                self.logger.warning(f"Failed to stop config watcher: {e}")
+
+        await self.api_facade.cleanup_clients()
 
     def _ensure_directories(self) -> None:
         """Create necessary directories for server operation"""
@@ -735,21 +747,39 @@ class PalworldServerManager:
         return self._startup_completed
 
 
-async def _async_main():
-    """Main production server function with API readiness verification"""
-    config = get_config()
-    setup_logging(
-        log_level=config.monitoring.log_level,
-        log_format_style=config.monitoring.log_format_style,
-        log_dir=config.paths.log_dir,
-        enable_console=True,
-        enable_file=True,
-    )
-    print("Starting Palworld Dedicated Server")
-    print(f"   Server: {config.server.name}")
-    print(f"   Port: {config.server.port}")
-    print(f"   Max Players: {config.server.max_players}")
+def _install_shutdown_signal_handlers(loop, shutdown_event):
+    """Install SIGTERM/SIGINT handlers for graceful shutdown.
 
+    The signal handler only records the request; the running coroutine
+    performs the announce/save/REST shutdown and process wait in order.
+    """
+    installed = []
+
+    def _request_shutdown(sig):
+        if not shutdown_event.is_set():
+            print(f"Received {sig.name}; initiating graceful shutdown...")
+            shutdown_event.set()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, _request_shutdown, sig)
+            installed.append(sig)
+        except (NotImplementedError, RuntimeError):
+            continue
+    return installed
+
+
+def _remove_shutdown_signal_handlers(loop, installed_signals):
+    """Remove shutdown signal handlers installed on the event loop."""
+    for sig in installed_signals:
+        try:
+            loop.remove_signal_handler(sig)
+        except (NotImplementedError, RuntimeError):
+            pass
+
+
+async def _run_manager(config, shutdown_event):
+    """Run the server manager until it stops or shutdown is requested."""
     async with PalworldServerManager(config) as manager:
         if config.steamcmd.update_on_start:
             print("Downloading/updating server files...")
@@ -757,6 +787,10 @@ async def _async_main():
             if not result.can_start:
                 print("Server file download failed")
                 return 1
+
+        if shutdown_event.is_set():
+            print("Shutdown requested; exiting before server start")
+            return 0
 
         print("Generating server settings...")
         if not manager.generate_server_settings():
@@ -776,27 +810,23 @@ async def _async_main():
             print(f"Monitoring active: {status['monitoring']['monitoring_active']}")
             print(f"Startup completed: {status['startup_completed']}")
 
-            # Start config file watching for hot-reload
+            # Start config file watching for in-process regeneration
             config_hot_reload = manager.config.monitoring.mode in ("logs", "prometheus", "both")
             if config_hot_reload:
 
                 async def on_config_change():
                     """Callback when config files have been regenerated.
-                    Attempts to trigger hot-reload via SIGHUP.
+
+                    ConfigManager has already validated and atomically replaced
+                    the INI files in-process. PalServer cannot safely reload INI
+                    via a signal, so the change applies on the next restart.
                     """
-                    sent = await manager.process_manager.reload_config()
-                    if sent:
-                        log_server_event(
-                            manager.logger,
-                            "config_hot_reload",
-                            "Configuration hot-reloaded via SIGHUP",
-                        )
-                    else:
-                        log_server_event(
-                            manager.logger,
-                            "config_hot_reload_fail",
-                            "Hot-reload queued - will apply on next server restart",
-                        )
+                    log_server_event(
+                        manager.logger,
+                        "config_reload_deferred",
+                        "Configuration files regenerated in-process; "
+                        "changes apply on next server restart",
+                    )
 
                 await manager.config_manager.start_watching(
                     check_interval=30, on_change=on_config_change
@@ -886,8 +916,20 @@ async def _async_main():
 
                 _last_status_time = 0
 
-                while manager.is_server_running():
-                    await asyncio.sleep(60)
+                if shutdown_event.is_set():
+                    print("Received shutdown signal...")
+                    await manager.stop_server("Server shutdown requested")
+
+                while manager.is_server_running() and not shutdown_event.is_set():
+                    try:
+                        await asyncio.wait_for(shutdown_event.wait(), timeout=60)
+                    except asyncio.TimeoutError:
+                        pass
+
+                    if shutdown_event.is_set():
+                        print("Received shutdown signal...")
+                        await manager.stop_server("Server shutdown requested")
+                        break
 
                     monitoring_status = manager.get_monitoring_manager().get_monitoring_status()
                     current_players = monitoring_status.get("player_count", 0)
@@ -909,6 +951,30 @@ async def _async_main():
 
     print("Palworld server manager stopped")
     return 0
+
+
+async def _async_main():
+    """Main production server function with API readiness verification"""
+    config = get_config()
+    setup_logging(
+        log_level=config.monitoring.log_level,
+        log_format_style=config.monitoring.log_format_style,
+        log_dir=config.paths.log_dir,
+        enable_console=True,
+        enable_file=True,
+    )
+    print("Starting Palworld Dedicated Server")
+    print(f"   Server: {config.server.name}")
+    print(f"   Port: {config.server.port}")
+    print(f"   Max Players: {config.server.max_players}")
+
+    loop = asyncio.get_running_loop()
+    shutdown_event = asyncio.Event()
+    installed_signals = _install_shutdown_signal_handlers(loop, shutdown_event)
+    try:
+        return await _run_manager(config, shutdown_event)
+    finally:
+        _remove_shutdown_signal_handlers(loop, installed_signals)
 
 
 def main():

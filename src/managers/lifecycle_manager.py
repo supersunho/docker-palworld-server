@@ -76,19 +76,34 @@ class ServerLifecycleManager:
             # Force stop without graceful shutdown
             import os
             import signal
+            import subprocess
 
-            if self.process_manager.server_process:
+            process = self.process_manager.server_process
+            if process:
                 try:
-                    os.killpg(self.process_manager.server_process.pid, signal.SIGTERM)
                     try:
-                        self.process_manager.server_process.wait(timeout=10)
-                    except asyncio.TimeoutError:
-                        os.killpg(self.process_manager.server_process.pid, signal.SIGKILL)
-                        self.process_manager.server_process.wait()
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
 
-                    # Clean up zombie process
                     try:
-                        self.process_manager.server_process.communicate(timeout=2)
+                        await asyncio.to_thread(process.wait, timeout=10)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            await asyncio.to_thread(process.wait, timeout=5)
+                        except subprocess.TimeoutExpired:
+                            self.logger.error(
+                                "Server process did not exit after SIGKILL"
+                            )
+                            return False
+
+                    # Clean up zombie process without blocking the event loop
+                    try:
+                        await asyncio.to_thread(process.communicate, timeout=2)
                     except Exception:
                         pass
 
