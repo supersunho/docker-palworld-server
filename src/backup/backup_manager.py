@@ -4,16 +4,20 @@ Enhanced backup manager with retention policies
 Automatic backup scheduling and cleanup system
 """
 
+import argparse
 import asyncio
 import json as _json
+import os
+import re
 import shutil
+import sys
 import tarfile
 import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Awaitable, Dict, Any, List, Optional
+from typing import Callable, Awaitable, Dict, Any, List, Optional, Sequence
 from dataclasses import dataclass
 
 from ..config_loader import get_config, PalworldConfig
@@ -21,6 +25,53 @@ from ..logging_setup import get_logger, log_backup_event
 
 # Optional async callback for save-before-backup
 SaveWorldFn = Optional[Callable[[], Awaitable[bool]]]
+
+# Fixed non-secret value written into backup archives instead of real passwords.
+MASKED_PASSWORD_PLACEHOLDER = "__MASKED_PASSWORD__"
+
+_PASSWORD_KEY_RE = re.compile(
+    r"(?P<prefix>\b(?P<key>AdminPassword|ServerPassword)\s*=\s*)"
+    r'(?P<value>"(?:\\.|[^"\\])*"|[^,)\r\n]*)'
+)
+
+
+def _escape_ini_string(value: str) -> str:
+    """Escape a value for a quoted Palworld INI OptionSettings entry."""
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n")
+
+
+def _mask_passwords_in_text(text: str) -> str:
+    """Replace AdminPassword/ServerPassword values with a non-secret placeholder."""
+
+    def _replace(match: "re.Match[str]") -> str:
+        return f'{match.group("prefix")}"{MASKED_PASSWORD_PLACEHOLDER}"'
+
+    return _PASSWORD_KEY_RE.sub(_replace, text)
+
+
+def _inject_passwords_in_text(
+    text: str, admin_password: Optional[str], server_password: Optional[str]
+) -> str:
+    """Write current configured passwords back into an INI text.
+
+    Only existing AdminPassword/ServerPassword keys are updated; unrelated INI
+    content is preserved verbatim.
+    """
+    values: Dict[str, str] = {}
+    if admin_password is not None:
+        values["AdminPassword"] = admin_password
+    if server_password is not None:
+        values["ServerPassword"] = server_password
+    if not values:
+        return text
+
+    def _replace(match: "re.Match[str]") -> str:
+        key = match.group("key")
+        if key not in values:
+            return match.group(0)
+        return f'{match.group("prefix")}"{_escape_ini_string(values[key])}"'
+
+    return _PASSWORD_KEY_RE.sub(_replace, text)
 
 
 @dataclass
@@ -59,7 +110,12 @@ class EnhancedBackupManager:
         self.max_backups = self.config.backup.max_backups
         self.cleanup_interval = self.config.backup.cleanup_interval
 
-        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        self._backup_dir_available = True
+        self._backup_dir_error: Optional[str] = None
+        try:
+            self._ensure_backup_dir()
+        except OSError as e:
+            self._mark_backup_dir_unavailable(e)
 
         self._backup_task: Optional[asyncio.Task] = None
         self._cleanup_task: Optional[asyncio.Task] = None
@@ -70,8 +126,27 @@ class EnhancedBackupManager:
         # \"daily-YYYYMMDD\", \"weekly-YYYYWww\", \"monthly-YYYYMM\"
         self._completed_buckets: Dict[str, int] = {}
 
+    def _ensure_backup_dir(self) -> None:
+        """Create the backup directory if needed and enforce owner-only mode."""
+        self.backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.backup_dir, 0o700)
+
+    def _mark_backup_dir_unavailable(self, error: OSError) -> None:
+        self._backup_dir_available = False
+        self._backup_dir_error = str(error)
+        self.enabled = False
+        self.logger.error(
+            f"Backup directory unavailable at {self.backup_dir}: {error} — backups disabled"
+        )
+
     async def start_backup_scheduler(self):
         """Start automatic backup scheduler"""
+        if not self._backup_dir_available:
+            self.logger.error(
+                f"Backup directory unavailable at {self.backup_dir}; scheduler not started"
+            )
+            return
+
         if not self.enabled:
             self.logger.warning("Backup is disabled in configuration")
             return
@@ -350,6 +425,21 @@ class EnhancedBackupManager:
         start_time = time.time()
 
         try:
+            if not self._backup_dir_available:
+                return {
+                    "success": False,
+                    "error": (
+                        "Backup directory unavailable: "
+                        f"{self._backup_dir_error or self.backup_dir}"
+                    ),
+                }
+
+            try:
+                self._ensure_backup_dir()
+            except OSError as e:
+                self._mark_backup_dir_unavailable(e)
+                return {"success": False, "error": f"Backup directory unavailable: {e}"}
+
             if not self.source_dir.exists():
                 return {
                     "success": False,
@@ -428,6 +518,26 @@ class EnhancedBackupManager:
             )
             return Path(tempfile.mkdtemp(prefix=prefix))
 
+    def _mask_snapshot_passwords(self, snapshot_dir: Path) -> None:
+        """Mask password fields in every PalWorldSettings.ini in the snapshot.
+
+        Operates only on the snapshot copy, never on the live source files.
+        Raises RuntimeError if a config file cannot be masked so plaintext
+        secrets are never archived.
+        """
+        for ini_path in snapshot_dir.rglob("PalWorldSettings.ini"):
+            if ini_path.is_symlink() or not ini_path.is_file():
+                continue
+            try:
+                text = ini_path.read_text(encoding="utf-8", errors="surrogateescape")
+                masked = _mask_passwords_in_text(text)
+                if masked != text:
+                    ini_path.write_text(masked, encoding="utf-8", errors="surrogateescape")
+            except OSError as e:
+                raise RuntimeError(
+                    f"Failed to mask passwords in snapshot file {ini_path.name}: {e}"
+                ) from e
+
     async def _create_archive(self, backup_path: Path, backup_type: str):
         """Create backup archive from a snapshot copy.
 
@@ -468,6 +578,11 @@ class EnhancedBackupManager:
                         ),
                     )
 
+                # Mask passwords on the snapshot before it is archived.
+                await loop.run_in_executor(
+                    None, lambda: self._mask_snapshot_passwords(snapshot_dir)
+                )
+
                 # Archive from snapshot
                 def create_tar():
                     compression = "gz" if self.compress else ""
@@ -476,6 +591,15 @@ class EnhancedBackupManager:
                     with tarfile.open(backup_path, mode) as tar:
                         for item in snapshot_dir.iterdir():
                             tar.add(item, arcname=item.name)
+
+                    try:
+                        os.chmod(backup_path, 0o600)
+                    except OSError:
+                        try:
+                            backup_path.unlink()
+                        except OSError:
+                            pass
+                        raise
 
                 await loop.run_in_executor(None, create_tar)
             finally:
@@ -487,13 +611,13 @@ class EnhancedBackupManager:
 
     def list_backups(self) -> List[BackupInfo]:
         """List all backup files with metadata"""
-        backups = []
+        backups: List[BackupInfo] = []
 
         if not self.backup_dir.exists():
             return backups
 
         patterns = ["*.tar.gz", "*.tar"] if self.compress else ["*.tar"]
-        backup_files = []
+        backup_files: List[Path] = []
 
         for pattern in patterns:
             backup_files.extend(self.backup_dir.glob(pattern))
@@ -525,6 +649,38 @@ class EnhancedBackupManager:
 
         return backups
 
+    def _get_configured_passwords(self) -> tuple[Optional[str], Optional[str]]:
+        """Return configured (AdminPassword, ServerPassword) strings if available."""
+        settings = getattr(self.config, "palworld_settings", None)
+        if settings is None:
+            return None, None
+        admin = getattr(settings, "AdminPassword", None)
+        server = getattr(settings, "ServerPassword", None)
+        return (
+            admin if isinstance(admin, str) else None,
+            server if isinstance(server, str) else None,
+        )
+
+    def _inject_passwords_into_file(
+        self,
+        ini_path: Path,
+        admin_password: Optional[str],
+        server_password: Optional[str],
+    ) -> None:
+        """Write current configured passwords into a staged PalWorldSettings.ini."""
+        if admin_password is None and server_password is None:
+            return
+        try:
+            text = ini_path.read_text(encoding="utf-8", errors="surrogateescape")
+            updated = _inject_passwords_in_text(text, admin_password, server_password)
+            if updated != text:
+                os.chmod(ini_path, 0o600)
+                ini_path.write_text(updated, encoding="utf-8", errors="surrogateescape")
+        except OSError as e:
+            raise RuntimeError(
+                f"Failed to inject configured passwords into {ini_path.name}: {e}"
+            ) from e
+
     async def restore_backup(self, backup_path: Path) -> Dict[str, Any]:
         """Restore server data from a backup archive.
 
@@ -551,6 +707,25 @@ class EnhancedBackupManager:
                     return {
                         "success": False,
                         "error": f"Backup file does not exist: {backup_path}",
+                        "duration_seconds": round(time.time() - start_time, 2),
+                    }
+
+                if not self._backup_dir_available:
+                    return {
+                        "success": False,
+                        "error": (
+                            "Backup directory unavailable: "
+                            f"{self._backup_dir_error or self.backup_dir}"
+                        ),
+                        "duration_seconds": round(time.time() - start_time, 2),
+                    }
+                try:
+                    self._ensure_backup_dir()
+                except OSError as e:
+                    self._mark_backup_dir_unavailable(e)
+                    return {
+                        "success": False,
+                        "error": f"Backup directory unavailable: {e}",
                         "duration_seconds": round(time.time() - start_time, 2),
                     }
 
@@ -645,7 +820,8 @@ class EnhancedBackupManager:
                         # 4. Clean staging directory
                         if staging_dir.exists():
                             shutil.rmtree(staging_dir)
-                        staging_dir.mkdir(parents=True, exist_ok=True)
+                        staging_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        os.chmod(staging_dir, 0o700)
 
                         # 5. Extract to staging (preserving original member names for structure)
                         tar.extractall(path=staging_dir, members=members)
@@ -653,9 +829,10 @@ class EnhancedBackupManager:
                         # 6. Backup originals to recovery dir for rollback
                         # Build the manifest first, then move, so a failure during
                         # move still has a complete manifest for rollback.
-                        recovery_dir.mkdir(parents=True, exist_ok=True)
+                        recovery_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        os.chmod(recovery_dir, 0o700)
                         rollback_orig = {}  # str(dest) -> dest_rel
-                        rollback_new = []   # str(dest) for files created by this restore
+                        rollback_new = []  # str(dest) for files created by this restore
                         for member, (target_root, stripped) in allowed_roots.items():
                             if member.isdir():
                                 continue
@@ -675,12 +852,17 @@ class EnhancedBackupManager:
                             shutil.move(dest_str, str(backup_path_orig))
 
                         # 7. Move staged files to their target roots
+                        admin_password, server_password = self._get_configured_passwords()
                         for member, (target_root, stripped) in allowed_roots.items():
                             if member.isdir():
                                 continue
                             staging_path = staging_dir / member.name
                             if not staging_path.exists():
                                 continue
+                            if Path(member.name).name == "PalWorldSettings.ini":
+                                self._inject_passwords_into_file(
+                                    staging_path, admin_password, server_password
+                                )
                             dest = target_root / stripped
                             dest.parent.mkdir(parents=True, exist_ok=True)
                             shutil.move(str(staging_path), str(dest))
@@ -874,12 +1056,78 @@ async def _async_main():
         await mgr.stop_backup_scheduler()
 
 
-def main():
-    """Sync entry point for console_scripts: wraps the async backup scheduler."""
-    return asyncio.run(_async_main())
+def _build_cli_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="palworld-backup",
+        description="Palworld server backup manager and restore CLI",
+    )
+    subparsers = parser.add_subparsers(dest="command")
+    restore_parser = subparsers.add_parser(
+        "restore",
+        help="Restore server data from a backup archive",
+        description="Restore SaveGames and Config from a backup archive.",
+    )
+    restore_parser.add_argument(
+        "file",
+        help="Path to the backup .tar or .tar.gz archive",
+    )
+    return parser
+
+
+def restore_cli_main(argv: Optional[Sequence[str]] = None) -> int:
+    """CLI entry for explicit subcommands such as ``restore <file>``."""
+    parser = _build_cli_parser()
+    args = parser.parse_args(argv)
+
+    if args.command != "restore":
+        parser.print_help()
+        return 1
+
+    backup_path = Path(args.file).expanduser()
+    try:
+        exists = backup_path.exists()
+        is_file = backup_path.is_file() if exists else False
+    except (OSError, ValueError) as e:
+        print(f"Backup restore failed: invalid backup path: {e}", file=sys.stderr)
+        return 1
+    if not exists:
+        print(f"Backup restore failed: file does not exist: {backup_path}", file=sys.stderr)
+        return 1
+    if not is_file:
+        print(f"Backup restore failed: path is not a file: {backup_path}", file=sys.stderr)
+        return 1
+
+    try:
+        config = get_config()
+        manager = EnhancedBackupManager(config)
+    except Exception as e:
+        print(f"Backup restore failed: could not initialize backup manager: {e}", file=sys.stderr)
+        return 1
+
+    try:
+        result = asyncio.run(manager.restore_backup(backup_path))
+    except Exception as e:
+        print(f"Backup restore failed: {e}", file=sys.stderr)
+        return 1
+
+    if isinstance(result, dict) and result.get("success"):
+        duration = result.get("duration_seconds")
+        suffix = f" in {duration}s" if duration is not None else ""
+        print(f"Backup restored successfully: {backup_path}{suffix}")
+        return 0
+
+    error = result.get("error") if isinstance(result, dict) else "unknown error"
+    print(f"Backup restore failed: {error}", file=sys.stderr)
+    return 1
+
+
+def main(argv: Optional[Sequence[str]] = None):
+    """Sync entry point: no args runs scheduler; subcommands run the CLI."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        return asyncio.run(_async_main())
+    return restore_cli_main(args)
 
 
 if __name__ == "__main__":
-    import sys
-
     sys.exit(main())

@@ -258,9 +258,7 @@ class TestRconCommandProbe:
     async def test_success_passes_password_via_env(self):
         checker = self._checker()
         process = self._mock_process(returncode=0, stdout=b"Welcome to Pal Server")
-        with patch(
-            "asyncio.create_subprocess_exec", AsyncMock(return_value=process)
-        ) as mock_exec:
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=process)) as mock_exec:
             result = await checker._test_rcon_command()
 
         assert result["success"] is True
@@ -276,9 +274,7 @@ class TestRconCommandProbe:
     async def test_failure_reports_stderr(self):
         checker = self._checker()
         process = self._mock_process(returncode=255, stderr=b"unknown flag")
-        with patch(
-            "asyncio.create_subprocess_exec", AsyncMock(return_value=process)
-        ):
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=process)):
             result = await checker._test_rcon_command()
 
         assert result["success"] is False
@@ -289,9 +285,7 @@ class TestRconCommandProbe:
         checker = self._checker()
         process = self._mock_process()
         process.communicate = AsyncMock(side_effect=asyncio.TimeoutError())
-        with patch(
-            "asyncio.create_subprocess_exec", AsyncMock(return_value=process)
-        ):
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=process)):
             result = await checker._test_rcon_command()
 
         assert result["success"] is False
@@ -301,9 +295,7 @@ class TestRconCommandProbe:
     @pytest.mark.asyncio
     async def test_missing_binary_falls_back_to_port_check(self):
         checker = self._checker()
-        with patch(
-            "asyncio.create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError())
-        ):
+        with patch("asyncio.create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError())):
             result = await checker._test_rcon_command()
 
         assert result["success"] is True

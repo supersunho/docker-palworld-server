@@ -304,9 +304,7 @@ class TestIdleRestartManagerEdgeCases:
         manager._idle_start = time.time() - manager.idle_seconds - 60
         manager.stats.current_idle_duration = manager.idle_seconds * 60.0
 
-        with patch.object(
-            manager, "_send_safety_abort_notification", AsyncMock()
-        ) as mock_notify:
+        with patch.object(manager, "_send_safety_abort_notification", AsyncMock()) as mock_notify:
             with patch.object(manager, "_perform_restart", AsyncMock()) as mock_pr:
                 await manager._trigger_idle_action()
                 mock_notify.assert_awaited_once()
@@ -322,15 +320,11 @@ class TestIdleRestartManagerEdgeCases:
         aborted AND a Discord safety-abort notification is emitted."""
         manager.player_monitor.get_current_player_count = MagicMock(return_value=0)
         manager.api_manager = MagicMock()
-        manager.api_manager.get_players = AsyncMock(
-            side_effect=ConnectionError("boom")
-        )
+        manager.api_manager.get_players = AsyncMock(side_effect=ConnectionError("boom"))
         manager._idle_start = time.time() - manager.idle_seconds - 60
         manager.stats.current_idle_duration = manager.idle_seconds * 60.0
 
-        with patch.object(
-            manager, "_send_safety_abort_notification", AsyncMock()
-        ) as mock_notify:
+        with patch.object(manager, "_send_safety_abort_notification", AsyncMock()) as mock_notify:
             with patch.object(manager, "_perform_restart", AsyncMock()) as mock_pr:
                 await manager._trigger_idle_action()
                 mock_notify.assert_awaited_once()
@@ -388,9 +382,7 @@ class TestIdlePauseVerification:
         assert ok is False
 
     @pytest.mark.asyncio
-    async def test_verify_stopped_state_returns_false_on_missing_proc(
-        self, manager, monkeypatch
-    ):
+    async def test_verify_stopped_state_returns_false_on_missing_proc(self, manager, monkeypatch):
         """If /proc/<pid> is gone, the PID is not ours, return False."""
         mock_proc = MagicMock()
         mock_proc.pid = 5555
@@ -487,6 +479,58 @@ class _FakeFile:
             await manager._handle_zero_players(current)
             # Should have set pause_start_time
             assert manager._pause_start_time is not None
+
+    @pytest.mark.asyncio
+    async def test_paused_unknown_count_triggers_max_pause_restart(self, manager):
+        """R6: paused server with unknown player count still hits the 24h guard."""
+        manager._paused = True
+        manager._pause_start_time = time.time() - 25 * 3600
+        manager.player_monitor.is_player_count_known.return_value = False
+        manager.player_monitor.get_current_player_count.return_value = 0
+        manager.process_manager.stop_server = AsyncMock(return_value=True)
+        manager.process_manager.start_server = AsyncMock(return_value=True)
+
+        with patch("src.monitoring.idle_restart_manager.asyncio.sleep", AsyncMock()):
+            await manager._check_idle_status()
+
+        manager.process_manager.stop_server.assert_awaited_once()
+        manager.process_manager.start_server.assert_awaited_once()
+        assert manager._paused is False
+        assert manager._pause_start_time is None
+
+    @pytest.mark.asyncio
+    async def test_paused_unknown_count_within_max_pause_stays_paused(self, manager):
+        """Unknown player count must not resume a paused server before the 24h guard."""
+        manager._paused = True
+        manager._pause_start_time = time.time() - 3600
+        manager.player_monitor.is_player_count_known.return_value = False
+        manager.player_monitor.get_current_player_count.return_value = 0
+        manager.process_manager.resume_server = AsyncMock(return_value=True)
+        manager.process_manager.stop_server = AsyncMock(return_value=True)
+
+        await manager._check_idle_status()
+
+        manager.process_manager.resume_server.assert_not_awaited()
+        manager.process_manager.stop_server.assert_not_awaited()
+        assert manager._paused is True
+
+    @pytest.mark.asyncio
+    async def test_unknown_count_active_server_does_not_pause_or_resume(self, manager):
+        """Unknown player count on an active server must not pause/resume or start idle timer."""
+        manager._paused = False
+        manager._idle_start = time.time() - 3600
+        manager.player_monitor.is_player_count_known.return_value = False
+        manager.player_monitor.get_current_player_count.return_value = 0
+        manager.process_manager.pause_server = AsyncMock(return_value=True)
+        manager.process_manager.resume_server = AsyncMock(return_value=True)
+        manager.process_manager.stop_server = AsyncMock(return_value=True)
+
+        await manager._check_idle_status()
+
+        manager.process_manager.pause_server.assert_not_awaited()
+        manager.process_manager.resume_server.assert_not_awaited()
+        manager.process_manager.stop_server.assert_not_awaited()
+        assert manager._idle_start is None
 
     @pytest.mark.asyncio
     async def test_force_resume_implementation(self, manager):

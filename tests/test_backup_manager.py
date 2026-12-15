@@ -460,6 +460,54 @@ class TestEnhancedBackupManager:
         result = await manager.restore_backup(bad_archive)
         assert result["success"] is False
 
+    def test_init_chmods_existing_backup_dir(self, tmp_path):
+        """R11: an existing backup directory is tightened to 0700."""
+        import os
+
+        backup_dir = tmp_path / "backups"
+        backup_dir.mkdir()
+        os.chmod(backup_dir, 0o755)
+
+        config = MagicMock()
+        config.paths.server_dir = tmp_path / "server"
+        config.paths.backup_dir = backup_dir
+
+        manager = EnhancedBackupManager(config)
+        assert (manager.backup_dir.stat().st_mode & 0o777) == 0o700
+
+    @pytest.mark.asyncio
+    async def test_init_handles_mkdir_failure_gracefully(self, tmp_path, monkeypatch):
+        """Unwritable backup dir must not crash startup; create_backup fails cleanly."""
+        from pathlib import Path as PathCls
+        from src.config.monitoring.backup import BackupConfig
+
+        server_dir = tmp_path / "server"
+        (server_dir / "Pal" / "Saved").mkdir(parents=True)
+        config = MagicMock()
+        config.paths.server_dir = server_dir
+        config.paths.backup_dir = tmp_path / "unwritable" / "backups"
+        config.backup = BackupConfig(enabled=True)
+
+        real_mkdir = PathCls.mkdir
+
+        def failing_mkdir(self, *args, **kwargs):
+            if str(self).startswith(str(tmp_path / "unwritable")):
+                raise PermissionError("read-only filesystem")
+            return real_mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(PathCls, "mkdir", failing_mkdir)
+
+        manager = EnhancedBackupManager(config)
+        assert manager.enabled is False
+        assert manager._backup_dir_available is False
+
+        result = await manager.create_backup(name="unavailable", backup_type="manual")
+        assert result["success"] is False
+        assert "unavailable" in result["error"].lower()
+
+        await manager.start_backup_scheduler()
+        assert manager._running is False
+
     def test_backup_module_main(self):
         """backup_manager.main() entry point runs."""
         import asyncio

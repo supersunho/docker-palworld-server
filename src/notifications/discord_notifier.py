@@ -6,7 +6,7 @@ Event-based notifications with webhook integration and multi-language support
 
 import aiohttp
 from datetime import datetime, UTC
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from enum import Enum
 
 from ..config_loader import PalworldConfig
@@ -113,7 +113,7 @@ class DiscordNotifier:
                 "timestamp": datetime.now(UTC).isoformat(),
             }
 
-            payload = {"embeds": [embed]}
+            payload: Dict[str, Any] = {"embeds": [embed]}
 
             if (
                 mention_on_error
@@ -139,7 +139,9 @@ class DiscordNotifier:
                     error_text = await response.text()
                     # Defense-in-depth: strip any webhook URL that Discord may
                     # have echoed back inside its error body.
-                    sanitized = error_text.replace(self.webhook_url, _mask_webhook_url(self.webhook_url))
+                    sanitized = error_text.replace(
+                        self.webhook_url, _mask_webhook_url(self.webhook_url)
+                    )
                     self.logger.error(
                         "Discord webhook failed",
                         status_code=response.status,
@@ -252,7 +254,7 @@ class DiscordNotifier:
             new=new_version,
         )
 
-    def get_event_status(self) -> Dict[str, bool]:
+    def get_event_status(self) -> Dict[str, Any]:
         """Get current event configuration status"""
         return {
             "discord_enabled": self.enabled,

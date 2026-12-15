@@ -5,6 +5,7 @@ source /app/scripts/color_output.sh
 
 declare -g SERVER_PID=""
 declare -g SHUTDOWN_INITIATED=false
+declare -g SHUTDOWN_SIGNAL_SENT=false
 
 validate_environment() {
     print_info "Validating environment variables..."
@@ -136,36 +137,54 @@ setup_monitoring() {
 }
 
 setup_signal_handlers() {
+    forward_shutdown_to_manager() {
+        if [[ "$SHUTDOWN_SIGNAL_SENT" == "true" ]]; then
+            return 0
+        fi
+        if [[ -n "${SERVER_PID:-}" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+            print_info "Forwarding SIGTERM to server manager (PID: $SERVER_PID)..."
+            kill -TERM "$SERVER_PID" 2>/dev/null || true
+            SHUTDOWN_SIGNAL_SENT=true
+            return 0
+        fi
+        return 1
+    }
+
     graceful_shutdown() {
         if [[ "$SHUTDOWN_INITIATED" == "true" ]]; then
-            return
+            return 0
         fi
-        
+
         SHUTDOWN_INITIATED=true
         print_warn "Graceful shutdown initiated..."
-        
-        if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
-            print_info "Stopping server process (PID: $SERVER_PID)..."
-            kill -TERM "$SERVER_PID" 2>/dev/null || true
-            
-            local count=0
-            while kill -0 "$SERVER_PID" 2>/dev/null && [[ $count -lt 30 ]]; do
-                sleep 1
-                ((count++))
-            done
-            
-            if kill -0 "$SERVER_PID" 2>/dev/null; then
-                print_warn "Force killing server process..."
-                kill -KILL "$SERVER_PID" 2>/dev/null || true
-            fi
-            
-            print_success "Server shutdown completed"
+
+        if forward_shutdown_to_manager; then
+            print_info "Waiting for server manager to finish graceful shutdown..."
+        else
+            print_info "Server manager not ready yet; shutdown will be forwarded once started"
         fi
-        
-        exit 0
     }
-    
+
     trap graceful_shutdown SIGTERM SIGINT SIGQUIT
+}
+
+wait_for_server() {
+    # A trapped signal interrupts `wait` with 128+signal even though the
+    # child is still alive, so keep waiting until the manager actually exits.
+    local exit_code=0
+    while true; do
+        if wait "$SERVER_PID"; then
+            exit_code=$?
+            break
+        else
+            exit_code=$?
+            if kill -0 "$SERVER_PID" 2>/dev/null; then
+                continue
+            fi
+            break
+        fi
+    done
+    return "$exit_code"
 }
 
 run_server() {
@@ -184,8 +203,14 @@ run_server() {
             $cmd_prefix python -m src.server_manager &
             SERVER_PID=$!
             print_success "Server started with PID: $SERVER_PID"
-            wait $SERVER_PID
-            local exit_code=$?
+            if [[ "$SHUTDOWN_INITIATED" == "true" ]]; then
+                forward_shutdown_to_manager || true
+            fi
+            if wait_for_server; then
+                local exit_code=$?
+            else
+                local exit_code=$?
+            fi
             print_info "Server exited with code: $exit_code"
             exit $exit_code
             ;;
@@ -193,7 +218,14 @@ run_server() {
             print_info "Starting backup-only mode..."
             $cmd_prefix palworld-backup &
             SERVER_PID=$!
-            wait $SERVER_PID
+            if [[ "$SHUTDOWN_INITIATED" == "true" ]]; then
+                forward_shutdown_to_manager || true
+            fi
+            if wait_for_server; then
+                exit 0
+            else
+                exit $?
+            fi
             ;;
         "--health-check")
             print_info "Running health check..."
@@ -215,7 +247,14 @@ run_server() {
             print_info "Starting server with custom arguments: $*"
             $cmd_prefix python -m src.server_manager "$@" &
             SERVER_PID=$!
-            wait $SERVER_PID
+            if [[ "$SHUTDOWN_INITIATED" == "true" ]]; then
+                forward_shutdown_to_manager || true
+            fi
+            if wait_for_server; then
+                exit 0
+            else
+                exit $?
+            fi
             ;;
     esac
 }

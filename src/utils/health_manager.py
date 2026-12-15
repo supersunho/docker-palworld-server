@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """
-Advanced health management system
-Continuous monitoring with automatic recovery and alerting
+Health management system
+Continuous monitoring with alerting only (no automatic recovery)
 """
 
 import asyncio
-import inspect
 import time
-from typing import Dict, Any, Optional, List, Callable
+from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 
 from ..config_loader import PalworldConfig
@@ -29,7 +28,7 @@ class HealthThresholds:
 
 
 class HealthManager:
-    """Advanced health monitoring and recovery manager"""
+    """Health monitoring and alerting manager (alert-only — never recovers automatically)"""
 
     def __init__(self, config: PalworldConfig):
         self.config = config
@@ -42,8 +41,6 @@ class HealthManager:
         self.max_history = 100
 
         self.max_consecutive_failures = 3
-        self.recovery_enabled = True
-        self.recovery_callbacks: List[Callable] = []
 
         self._monitoring_task: Optional[asyncio.Task] = None
         self._running = False
@@ -119,7 +116,7 @@ class HealthManager:
             if process.returncode == 0:
                 import json
 
-                health_data = json.loads(stdout.decode("utf-8"))
+                health_data: Dict[str, Any] = json.loads(stdout.decode("utf-8"))
                 health_data["check_success"] = True
                 return health_data
             else:
@@ -154,7 +151,7 @@ class HealthManager:
         self.last_check_time = time.time()
 
     async def _handle_health_result(self, health_result: Dict[str, Any]) -> None:
-        """Handle health check results and trigger recovery if needed"""
+        """Track health check results; alerting only, never triggers recovery."""
         overall_status = health_result.get("overall_status", "critical")
 
         if overall_status in ["unhealthy", "critical"]:
@@ -166,41 +163,17 @@ class HealthManager:
                 status=overall_status,
             )
 
-            if self.consecutive_failures >= self.max_consecutive_failures and self.recovery_enabled:
-                await self._trigger_recovery(health_result)
+            if self.consecutive_failures == self.max_consecutive_failures:
+                self.logger.warning(
+                    "Health check failure threshold reached — alert only, no automatic recovery",
+                    consecutive_failures=self.consecutive_failures,
+                )
         else:
             if self.consecutive_failures > 0:
                 self.logger.info(
                     "Health restored after failures", previous_failures=self.consecutive_failures
                 )
             self.consecutive_failures = 0
-
-    async def _trigger_recovery(self, health_result: Dict[str, Any]) -> None:
-        """Trigger automatic recovery procedures"""
-        log_server_event(
-            self.logger,
-            "recovery_start",
-            f"Triggering automatic recovery after {self.consecutive_failures} failures",
-        )
-
-        try:
-            for callback in self.recovery_callbacks:
-                try:
-                    if inspect.iscoroutinefunction(callback):
-                        await callback(health_result)
-                    else:
-                        callback(health_result)
-                except Exception as e:
-                    self.logger.error("Recovery callback failed", error=str(e))
-
-            self.consecutive_failures = 0
-
-            log_server_event(
-                self.logger, "recovery_complete", "Automatic recovery procedures completed"
-            )
-
-        except Exception as e:
-            log_server_event(self.logger, "recovery_fail", f"Automatic recovery failed: {e}")
 
     async def _notify_health_status(self, health_result: Dict[str, Any]) -> None:
         """Send health status notifications"""
@@ -241,15 +214,10 @@ class HealthManager:
             except Exception as e:
                 self.logger.error("Failed to send health notification", error=str(e))
 
-    def register_recovery_callback(self, callback: Callable) -> None:
-        """Register a callback function for automatic recovery"""
-        self.recovery_callbacks.append(callback)
-        self.logger.info("Recovery callback registered", callback=callback.__name__)
-
     def get_health_summary(self) -> Dict[str, Any]:
         """Get current health summary"""
         if not self.health_history:
-            return {"status": "unknown", "message": "No health data available"}
+            return {"status": "unknown", "message": "No health data available", "alert_only": True}
 
         recent_checks = self.health_history[-10:]
         healthy_count = sum(1 for check in recent_checks if check["status"] == "healthy")
@@ -260,37 +228,8 @@ class HealthManager:
             "last_check_time": self.last_check_time,
             "health_percentage": (healthy_count / len(recent_checks)) * 100,
             "total_checks": len(self.health_history),
-            "recovery_enabled": self.recovery_enabled,
+            "alert_only": True,
         }
-
-
-async def restart_server_recovery(health_result: Dict[str, Any]) -> None:
-    """Default recovery function to restart server"""
-    logger = get_logger("palworld.recovery")
-
-    log_server_event(logger, "recovery_restart", "Attempting server restart for health recovery")
-
-    try:
-        logger.info("Server restart recovery procedure would execute here")
-
-    except Exception as e:
-        logger.error("Server restart recovery failed", error=str(e))
-
-
-async def clear_cache_recovery(health_result: Dict[str, Any]) -> None:
-    """Recovery function to clear temporary files and caches"""
-    logger = get_logger("palworld.recovery")
-
-    log_server_event(logger, "recovery_cache", "Clearing temporary files and caches")
-
-    try:
-        import shutil  # noqa: F401
-        import tempfile  # noqa: F401
-
-        logger.info("Cache clearing recovery procedure executed")
-
-    except Exception as e:
-        logger.error("Cache clearing recovery failed", error=str(e))
 
 
 _health_manager: Optional[HealthManager] = None
@@ -304,9 +243,6 @@ def get_health_manager(config: Optional[PalworldConfig] = None) -> HealthManager
         from ..config_loader import get_config
 
         _health_manager = HealthManager(config or get_config())
-
-        _health_manager.register_recovery_callback(clear_cache_recovery)
-        _health_manager.register_recovery_callback(restart_server_recovery)
 
     return _health_manager
 

@@ -8,6 +8,7 @@
 !.env.sample
 !.github/
 !.github/workflows/
+!.sense/
 !.editorconfig
 # !.prettierrc
 # !.eslintrc.json

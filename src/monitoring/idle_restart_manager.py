@@ -152,6 +152,12 @@ class IdleRestartManager:
                 "Player count unknown — resetting idle timer to avoid unsafe action"
             )
             self._idle_start = None
+            if self._paused:
+                # A paused (SIGSTOPped) server cannot answer REST/RCON probes,
+                # so its player count is always unknown. Still evaluate the
+                # paused state so the max-pause guard can restart/resume it
+                # instead of leaving the server frozen forever.
+                await self._handle_paused_state(current_time)
             return
 
         if current_player_count == 0:
@@ -358,9 +364,7 @@ class IdleRestartManager:
         self.logger.info("Server paused — CPU usage will be 0%")
         return True
 
-    async def _verify_stopped_state(
-        self, retries: int = 5, delay_seconds: float = 0.05
-    ) -> bool:
+    async def _verify_stopped_state(self, retries: int = 5, delay_seconds: float = 0.05) -> bool:
         """Confirm the server process actually entered the T (stopped) state.
 
         Returns True if /proc/<pid>/status shows ``State:	T (stopped)``
@@ -371,7 +375,7 @@ class IdleRestartManager:
         proc = self.process_manager.server_process
         if proc is None or proc.pid is None:
             return False
-        if not hasattr(os, "pid_exists") and not os.path.isdir("/proc"):
+        if not os.path.isdir("/proc"):
             # No /proc on this platform — trust the signal-level success.
             return True
 
@@ -468,7 +472,7 @@ class IdleRestartManager:
 
         if self._idle_start is None:
             idle_duration = 0.0
-            remaining_time = self.idle_seconds
+            remaining_time: float = self.idle_seconds
         else:
             idle_duration = current_time - self._idle_start
             remaining_time = max(0, self.idle_seconds - idle_duration)

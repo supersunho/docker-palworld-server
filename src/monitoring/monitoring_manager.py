@@ -23,6 +23,7 @@ class MonitoringManager:
         """Initialize monitoring manager"""
         self.config = config
         self.logger = get_logger("palworld.monitoring.manager")
+        self.api_manager = api_manager
 
         self.player_monitor = PlayerMonitor(config, api_manager)
         self.server_monitor = ServerMonitor(config, process_manager, api_manager)
@@ -140,9 +141,7 @@ class MonitoringManager:
             except Exception as e:
                 self.logger.debug("RCON reachability probe loop error: %s", e)
             try:
-                await asyncio.wait_for(
-                    self._shutdown_event.wait(), timeout=probe_interval
-                )
+                await asyncio.wait_for(self._shutdown_event.wait(), timeout=probe_interval)
             except asyncio.TimeoutError:
                 continue
 

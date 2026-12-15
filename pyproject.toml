@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docker-palworld-server"
-version = "1.1.3"
+version = "1.1.10"
 description = "Palworld Dedicated Server with FEX emulation for ARM64"
 authors = [
     {name = "supersunho", email = "supersunho@users.noreply.github.com"}
@@ -26,25 +26,23 @@ classifiers = [
 ]
 
 dependencies = [
-    "aiohttp>=3.9.0,<4.0.0",
-    "structlog>=23.2.0,<27.0.0",
-    "pyyaml>=6.0.1,<7.0.0",
-    "psutil>=5.9.0,<8.0.0",
-    "prometheus-client>=0.19.0,<1.0.0",
-    "aiohttp-prometheus-exporter>=0.2.4,<1.0.0",
-    "discord-webhook>=1.3.0,<2.0.0",
-    "colorama>=0.4.6,<1.0.0",
+    "aiohttp>=3.14.5,<4",
+    "structlog>=26.1,<27",
+    "PyYAML>=6.0.4,<7",
+    "psutil>=7.2.2,<8",
+    "prometheus-client>=0.26,<1",
+    "colorama>=0.4.6,<1",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=7.4.0",
-    "pytest-asyncio>=0.21.0",
-    "pytest-cov>=4.1.0",
-    "black>=23.0.0",
-    "flake8>=6.0.0",
-    "mypy>=1.5.0",
-    "pre-commit>=3.4.0",
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.5,<2",
+    "pytest-cov>=7.1,<8",
+    "black>=26.12,<27",
+    "flake8>=7.5,<8",
+    "mypy>=2.4,<3",
+    "pre-commit>=4.7,<5",
 ]
 
 [project.urls]
@@ -64,8 +62,13 @@ package-dir = {"" = "."}
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src*", "scripts*"]
+include = ["src*", "scripts*", "config*"]
 exclude = ["tests*"]
+
+# Ship config/default.yaml (and INI defaults) with the wheel so installed
+# console scripts resolve config/default.yaml outside the repo checkout.
+[tool.setuptools.package-data]
+config = ["default.yaml", "*.ini"]
 
 # Black configuration
 [tool.black]
@@ -103,7 +106,6 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = [
     "prometheus_client.*",
-    "aiohttp_prometheus_exporter.*",
     "yaml.*",
 ]
 

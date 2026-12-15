@@ -5,6 +5,7 @@ Helper functions used across the Palworld server management system
 """
 
 import os
+import sys
 import asyncio
 import inspect
 import functools
@@ -57,11 +58,12 @@ def format_bytes(bytes_value: int) -> str:
     Returns:
         Formatted string (e.g., "1.5 GB")
     """
+    size = float(bytes_value)
     for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if bytes_value < 1024.0:
-            return f"{bytes_value:.1f} {unit}"
-        bytes_value /= 1024.0
-    return f"{bytes_value:.1f} PB"
+        if size < 1024.0:
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} PB"
 
 
 def format_duration(seconds: float) -> str:
@@ -254,7 +256,7 @@ def get_environment_info() -> dict:
     """
     return {
         "container_id": get_container_id(),
-        "python_version": f"{os.sys.version_info.major}.{os.sys.version_info.minor}.{os.sys.version_info.micro}",
+        "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
         "platform": os.name,
         "working_directory": str(Path.cwd()),
         "user_id": os.getuid() if hasattr(os, "getuid") else "unknown",

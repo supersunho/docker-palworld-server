@@ -24,6 +24,10 @@ class TestMonitoringManager:
         assert manager.event_dispatcher is not None
         assert manager.idle_restart_manager is not None
 
+    def test_initialization_sets_api_manager(self, manager, mock_api_facade):
+        """FS-13.2.1: api_manager is retained for the RCON reachability probe."""
+        assert manager.api_manager is mock_api_facade
+
     def test_setup_event_callbacks(self, manager):
         """FS-13.2.5: Event callbacks registered (system callbacks only)."""
         # Verify that after init, callbacks are set up properly
@@ -92,6 +96,29 @@ class TestMonitoringManager:
         manager._shutdown_event.set()
         # Should return cleanly without raising.
         await manager._rcon_reachability_loop()
+
+    @pytest.mark.asyncio
+    async def test_rcon_reachability_loop_uses_initialized_api_manager(
+        self, manager, mock_api_facade
+    ):
+        """FS-rc: The probe loop uses the api_manager stored at initialization."""
+        mock_rcon = MagicMock()
+        mock_rcon.probe_reachable = AsyncMock(return_value=True)
+        mock_api_facade.get_rcon_client = MagicMock(return_value=mock_rcon)
+        manager._monitoring_active = True
+
+        async def stop_after_probe(*args, **kwargs):
+            manager._shutdown_event.set()
+            raise asyncio.TimeoutError()
+
+        with patch(
+            "src.monitoring.monitoring_manager.asyncio.wait_for",
+            side_effect=stop_after_probe,
+        ):
+            await manager._rcon_reachability_loop()
+
+        mock_api_facade.get_rcon_client.assert_called_once()
+        mock_rcon.probe_reachable.assert_awaited_once_with(force=True)
 
     def test_is_monitoring_active(self, manager):
         """FS-13.2: Active state tracking."""

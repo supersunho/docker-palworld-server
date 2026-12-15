@@ -109,3 +109,57 @@ class TestVerifyServerStartup:
         pm.is_server_running = MagicMock(side_effect=[True, True, False])
         result = await verify_server_startup(pm, max_wait_time=5)
         assert result is False
+
+
+class TestForceStop:
+    """Force-stop path: real timeout handling and non-blocking waits."""
+
+    @pytest.fixture
+    def manager(self, palworld_config, mock_logger):
+        pm = MagicMock()
+        pm.is_server_running = MagicMock(return_value=True)
+        pm.stop_server = AsyncMock(return_value=True)
+        return ServerLifecycleManager(palworld_config, mock_logger, process_manager=pm)
+
+    @pytest.mark.asyncio
+    async def test_force_stop_sigkills_after_real_timeout_off_event_loop(self, manager):
+        import signal
+        import subprocess
+        import threading
+
+        loop_thread = threading.get_ident()
+
+        class FakeProc:
+            def __init__(self):
+                self.pid = 12345
+                self.wait_threads = []
+                self.wait_timeouts = []
+                self.communicate_threads = []
+
+            def wait(self, timeout=None):
+                self.wait_threads.append(threading.get_ident())
+                self.wait_timeouts.append(timeout)
+                if len(self.wait_threads) == 1:
+                    raise subprocess.TimeoutExpired(cmd="PalServer", timeout=timeout)
+                return 0
+
+            def communicate(self, timeout=None):
+                self.communicate_threads.append(threading.get_ident())
+                return ("", "")
+
+        proc = FakeProc()
+        manager.process_manager.server_process = proc
+        sent = []
+
+        def fake_killpg(pid, sig):
+            sent.append((pid, sig))
+
+        with patch("os.killpg", side_effect=fake_killpg):
+            result = await manager.stop(graceful=False)
+
+        assert result is True
+        assert sent == [(12345, signal.SIGTERM), (12345, signal.SIGKILL)]
+        assert len(proc.wait_threads) == 2
+        assert all(tid != loop_thread for tid in proc.wait_threads)
+        assert proc.communicate_threads
+        assert all(tid != loop_thread for tid in proc.communicate_threads)

@@ -38,7 +38,7 @@ palworld_settings:
     ServerDescription: "${SERVER_DESCRIPTION:A Palworld dedicated server}"
     ServerName: "${SERVER_NAME:Default Palworld Server}"
     ServerPassword: "${SERVER_PASSWORD:}"
-    ServerPlayerMaxNum: ${SERVER_PLAYER_MAX_NUM:32}
+    ServerPlayerMaxNum: ${MAX_PLAYERS:32}
 
     RCONEnabled: ${RCON_ENABLED:true}
     RCONPort: ${RCON_PORT:25575}

@@ -210,9 +210,7 @@ class ConfigManager:
             snapshot_settings = None
             snapshot_settings = None
             try:
-                snapshot_settings = (
-                    settings_path.read_bytes() if settings_path.exists() else None
-                )
+                snapshot_settings = settings_path.read_bytes() if settings_path.exists() else None
             except Exception:
                 pass
 

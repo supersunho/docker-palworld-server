@@ -6,6 +6,7 @@ Handles server file downloads and updates via SteamCMD.
 
 import os
 import re
+import signal
 import shlex
 import hashlib
 import asyncio
@@ -13,6 +14,48 @@ from pathlib import Path
 from typing import List
 
 from ..logging_setup import log_server_event
+
+_APPMANIFEST_BUILD_ID_RE = re.compile(r'"buildid"\s+"([^"]+)"')
+_KEYVALUES_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]')
+
+
+def parse_appmanifest_build_id(text: str) -> str | None:
+    """Extract the installed build id from an appmanifest ACF text."""
+    match = _APPMANIFEST_BUILD_ID_RE.search(text)
+    return match.group(1) if match else None
+
+
+def parse_app_info_build_id(lines: List[str], app_id: int | str | None = None) -> str | None:
+    """Extract the public branch build id from SteamCMD app_info_print output.
+
+    The output is Valve KeyValues text. We track the nested key path and
+    return the ``buildid`` value whose immediate parent is ``public`` (the
+    branch installed by ``+app_update``).
+    """
+    tokens: list[str] = []
+    for line in lines:
+        tokens.extend(_KEYVALUES_TOKEN_RE.findall(line))
+
+    path: list[str | None] = []
+    pending_key: str | None = None
+    for token in tokens:
+        if token == "{":
+            path.append(pending_key)
+            pending_key = None
+        elif token == "}":
+            if path:
+                path.pop()
+            pending_key = None
+        elif token.startswith('"') and token.endswith('"'):
+            value = token[1:-1]
+            if pending_key is None:
+                pending_key = value
+            else:
+                key, pending_key = pending_key, None
+                if key == "buildid" and path and path[-1] == "public":
+                    if app_id is None or str(app_id) in path:
+                        return value
+    return None
 
 
 def is_state_0x6_failure(output_lines: List[str], app_id: int | str) -> bool:
@@ -97,12 +140,74 @@ class SteamCMDManager:
         (self.steamcmd_path / "steam_compat").mkdir(parents=True, exist_ok=True)
         return env
 
+    def read_installed_build_id(self, appmanifest_path: Path) -> str | None:
+        """Read the installed build id from appmanifest_<app>.acf.
+
+        Read-only: never creates or modifies the manifest. Returns None when
+        the manifest is missing/unreadable or carries no buildid.
+        """
+        try:
+            text = Path(appmanifest_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        return parse_appmanifest_build_id(text)
+
+    async def fetch_latest_build_id(self, app_id: int | str, timeout: int = 120) -> str | None:
+        """Query the latest public build id without mutating the live install.
+
+        Uses SteamCMD's read-only ``+app_info_print`` command. Returns None
+        when SteamCMD fails or the output carries no public buildid.
+        """
+        commands = ["+login", "anonymous", "+app_info_print", str(app_id), "+quit"]
+        success, lines = await self.run_command(commands, timeout=timeout)
+        if not success:
+            return None
+        return parse_app_info_build_id(lines, app_id)
+
+    def _kill_process_tree(self, process) -> None:
+        """Kill a subprocess and, for a real child, its whole process group.
+
+        ``start_new_session=True`` makes the child a session/process-group
+        leader, so killing its group reaps grandchildren (FEX bash wrappers,
+        x86 steamcmd). Fake processes used in tests are not real
+        ``asyncio.subprocess.Process`` instances and have no real group: only
+        ``process.kill()`` is called for them.
+        """
+        if isinstance(process, asyncio.subprocess.Process):
+            try:
+                pgid = os.getpgid(process.pid)
+            except (ProcessLookupError, OSError):
+                pgid = None
+            if pgid is not None:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, OSError):
+                    pass
+        try:
+            process.kill()
+        except (ProcessLookupError, OSError):
+            pass
+
+    async def _terminate_process(self, process, reader_tasks: list) -> None:
+        """Kill process tree, stop stream readers, and reap a real child."""
+        self._kill_process_tree(process)
+        for task in reader_tasks:
+            task.cancel()
+        if reader_tasks:
+            await asyncio.gather(*reader_tasks, return_exceptions=True)
+        if isinstance(process, asyncio.subprocess.Process):
+            try:
+                await asyncio.wait_for(process.wait(), timeout=5)
+            except (asyncio.TimeoutError, ProcessLookupError, OSError):
+                pass
+
     async def _run_and_stream(
         self, cmd: list, env: dict, cwd: str, timeout: int, label: str = "SteamCMD"
     ) -> tuple[int, list[str]]:
         """Run a process and stream stdout/stderr line by line in real-time.
 
-        Returns (returncode, all_output_lines). Raises on timeout.
+        Returns (returncode, all_output_lines). Raises asyncio.TimeoutError
+        on timeout (never an ExceptionGroup) and kills the process group.
         Uses asyncio.create_subprocess_exec for non-blocking execution.
         """
         output_lines: list[str] = []
@@ -113,6 +218,7 @@ class SteamCMDManager:
             stderr=asyncio.subprocess.PIPE,
             env=env,
             cwd=cwd,
+            start_new_session=True,
         )
 
         async def _reader(stream, label_prefix: str):
@@ -126,27 +232,25 @@ class SteamCMDManager:
                     output_lines.append(decoded)
                     self.logger.info(f"[{label}][{label_prefix}] {decoded}")
 
+        reader_tasks = [
+            asyncio.create_task(_reader(process.stdout, "out")),
+            asyncio.create_task(_reader(process.stderr, "err")),
+        ]
+
         try:
-            async with asyncio.TaskGroup() as tg:
-                tg.create_task(_reader(process.stdout, "out"))
-                tg.create_task(_reader(process.stderr, "err"))
-
-                try:
-                    returncode = await asyncio.wait_for(process.wait(), timeout=timeout)
-                except asyncio.TimeoutError:
-                    process.kill()
-                    raise
-
-            return returncode, output_lines
-
-        except* asyncio.CancelledError:
-            process.kill()
-            await process.wait()
+            returncode = await asyncio.wait_for(process.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            await self._terminate_process(process, reader_tasks)
             raise
-        except* asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
+        except asyncio.CancelledError:
+            await self._terminate_process(process, reader_tasks)
             raise
+        except BaseException:
+            await self._terminate_process(process, reader_tasks)
+            raise
+
+        await asyncio.gather(*reader_tasks)
+        return returncode, output_lines
 
     async def _ensure_updated(self) -> bool:
         """Lightweight warm-up to trigger any pending self-update.

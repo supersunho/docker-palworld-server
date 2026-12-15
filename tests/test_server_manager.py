@@ -330,7 +330,9 @@ class TestSteamcmdRecoveryTransaction:
             created["temp"] = temp
         return created
 
-    def test_recovery_moves_only_present_targets_and_preserves_bytes(self, recovery_manager, tmp_path):
+    def test_recovery_moves_only_present_targets_and_preserves_bytes(
+        self, recovery_manager, tmp_path
+    ):
         """REC-02: move only the three allowed targets, preserve relative paths
         and file bytes, retain the snapshot, never delete originals' content."""
         m = recovery_manager
@@ -493,7 +495,10 @@ class TestSteamcmdRecoveryTransaction:
         """REC-01: unrelated failure keeps prior behavior -- no recovery, one run."""
         m = recovery_manager
         m.steamcmd_manager.run_command = AsyncMock(
-            return_value=(False, ["Download failed: disk full", "ERROR! Failed to install app '2394010'."])
+            return_value=(
+                False,
+                ["Download failed: disk full", "ERROR! Failed to install app '2394010'."],
+            )
         )
         result = await m.download_server_files()
         assert result.success is False
@@ -501,9 +506,7 @@ class TestSteamcmdRecoveryTransaction:
         assert result.was_updated is False
         assert result.recovery_attempted is False
         assert len(m.steamcmd_manager.run_command.await_args_list) == 1
-        m.monitoring_manager.handle_error.assert_awaited_once_with(
-            "Server file download failed"
-        )
+        m.monitoring_manager.handle_error.assert_awaited_once_with("Server file download failed")
 
     @pytest.mark.asyncio
     async def test_0x6_wrong_app_id_no_recovery(self, recovery_manager):
@@ -520,7 +523,9 @@ class TestSteamcmdRecoveryTransaction:
         assert len(m.steamcmd_manager.run_command.await_args_list) == 1
 
     @pytest.mark.asyncio
-    async def test_0x6_recovery_rollback_never_retries(self, recovery_manager, tmp_path, monkeypatch):
+    async def test_0x6_recovery_rollback_never_retries(
+        self, recovery_manager, tmp_path, monkeypatch
+    ):
         """REC-03: incomplete transaction -> no retry even for 0x6."""
         m = recovery_manager
         app = m.config.steamcmd.app_id
@@ -629,9 +634,7 @@ class TestSteamcmdRecoveryTransaction:
         assert list(outside.iterdir()) == []
 
     @pytest.mark.asyncio
-    async def test_symlinked_recovery_root_never_retries(
-        self, recovery_manager, tmp_path
-    ):
+    async def test_symlinked_recovery_root_never_retries(self, recovery_manager, tmp_path):
         """REC-03: rejected recovery root -> no retry, prior behavior preserved."""
         m = recovery_manager
         app = m.config.steamcmd.app_id
@@ -693,7 +696,9 @@ class TestSteamcmdRecoveryTransaction:
         assert (tmp_path / "steamapps" / f"appmanifest_{app}.acf").read_bytes() == b"manifest-bytes"
         assert (tmp_path / ".steamcmd-recovery").is_file()
 
-    def test_recovery_snapshot_collision_never_merges(self, recovery_manager, tmp_path, monkeypatch):
+    def test_recovery_snapshot_collision_never_merges(
+        self, recovery_manager, tmp_path, monkeypatch
+    ):
         """REC-02: a pre-existing/colliding snapshot directory is never reused;
         recovery allocates a suffixed sibling and leaves the existing entry intact."""
         from datetime import timezone as tzmod
@@ -724,9 +729,7 @@ class TestSteamcmdRecoveryTransaction:
         assert snapshot.name == f"app-{app}-20260811T120000123456Z-1"
         assert (candidate / "stale.bin").read_bytes() == b"pre-existing"
         # Manifest moved into the new suffixed snapshot under the preserved path.
-        assert (
-            snapshot / f"steamapps/appmanifest_{app}.acf"
-        ).read_bytes() == b"manifest-bytes"
+        assert (snapshot / f"steamapps/appmanifest_{app}.acf").read_bytes() == b"manifest-bytes"
         assert not created["manifest"].exists()
 
     @pytest.mark.asyncio
@@ -772,9 +775,7 @@ class TestSteamcmdRecoveryTransaction:
         m.monitoring_manager.handle_error.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_retry_failure_missing_executable_is_fatal(
-        self, recovery_manager, tmp_path
-    ):
+    async def test_retry_failure_missing_executable_is_fatal(self, recovery_manager, tmp_path):
         """BOOT-02/D-06: retry failure with no PalServer.sh -> fatal, no
         fallback; success=True but can_start=False (D-03)."""
         m = recovery_manager
@@ -793,9 +794,7 @@ class TestSteamcmdRecoveryTransaction:
         m.monitoring_manager.handle_error.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_retry_failure_non_executable_is_invalid(
-        self, recovery_manager, tmp_path
-    ):
+    async def test_retry_failure_non_executable_is_invalid(self, recovery_manager, tmp_path):
         """BOOT-02/D-06: a non-executable PalServer.sh is not a valid
         fallback and stays fatal."""
         m = recovery_manager
@@ -815,9 +814,7 @@ class TestSteamcmdRecoveryTransaction:
         m.monitoring_manager.handle_error.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_async_main_proceeds_via_normal_start_on_fallback(
-        self, monkeypatch
-    ):
+    async def test_async_main_proceeds_via_normal_start_on_fallback(self, monkeypatch):
         """BOOT-02/D-07: can_start=True (fallback_used=True) routes startup
         through the normal generate/start flow -- not a bypass."""
         import src.server_manager as sm
@@ -988,42 +985,23 @@ class TestSteamcmdRecoveryTransaction:
         assert r2.recovery_attempted is False
         assert len(calls) == 1  # limit survives the successful start
 
-    @pytest.mark.asyncio
-    async def test_update_loop_fallback_defers_without_restart_or_announce(
-        self, monkeypatch, caplog
-    ):
-        """BOOT-04/D-09..D-11: periodic loop on fallback_used=True logs the
-        exact warning via the structured logger, does NOT announce an update
-        or restart, and reschedules at the normal 6h interval."""
+    def _loop_manager(self):
         import logging
 
-        import src.server_manager as sm
-
-        real_sleep = asyncio.sleep
         manager = MagicMock()
         manager.__aenter__ = AsyncMock(return_value=manager)
         manager.__aexit__ = AsyncMock(return_value=False)
-        # Real logger instance so caplog can capture fallback warning text.
         manager.logger = logging.getLogger("palworld.test.server")
+        manager.config = MagicMock()
         manager.config.monitoring.mode = "none"
+        manager.config.language = "en"
         manager.config.steamcmd.check_version_update = True
-        manager.config.steamcmd.update_on_start = True
+        manager.config.steamcmd.update_on_start = False
         manager.generate_server_settings = MagicMock(return_value=True)
         manager.generate_engine_settings = MagicMock(return_value=True)
-
-        fallback_calls = {"n": 0}
-
-        async def fake_download():
-            fallback_calls["n"] += 1
-            return ServerDownloadResult(
-                success=True,
-                can_start=True,
-                was_updated=False,
-                recovery_attempted=True,
-                fallback_used=True,
-            )
-
-        manager.download_server_files = fake_download
+        manager.download_server_files = AsyncMock(
+            return_value=ServerDownloadResult(success=True, can_start=True, was_updated=False)
+        )
         manager.start_server_with_verification = AsyncMock(return_value=True)
         manager.is_server_running = MagicMock(return_value=True)
         manager.announce_message_any = AsyncMock(return_value=True)
@@ -1037,116 +1015,17 @@ class TestSteamcmdRecoveryTransaction:
         mm.get_monitoring_status = MagicMock(return_value={"player_count": 0})
         mm.event_dispatcher.discord_notifier = None
         manager.get_monitoring_manager = MagicMock(return_value=mm)
-
-        config = MagicMock()
-        config.server.name = "Test"
-        config.server.port = 8211
-        config.server.max_players = 32
-        config.monitoring.log_level = "info"
-        config.monitoring.log_format_style = "plain"
-        config.monitoring.mode = "none"
-        config.paths.log_dir = "logs"
-        config.steamcmd.update_on_start = True
-        config.steamcmd.check_version_update = True
-
-        sleep_durations = []
-
-        def fake_sleep(*args, **kwargs):
-            if args:
-                sleep_durations.append(args[0])
-            return real_sleep(0)
-
-        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-        monkeypatch.setattr(sm, "get_config", lambda: config)
-        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
-        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
-
-        with caplog.at_level(logging.INFO, logger="palworld.test.server"):
-            task = asyncio.create_task(sm._async_main())
-            observed = False
-            try:
-                deadline = asyncio.get_event_loop().time() + 5
-                while not observed:
-                    if asyncio.get_event_loop().time() > deadline:
-                        raise AssertionError(
-                            "update loop never reached the fallback reschedule"
-                        )
-                    # Startup download (call 1) + at least one periodic download
-                    # (call 2), and the normal-6h reschedule sleep recorded.
-                    if fallback_calls["n"] >= 2 and (6 * 3600) in sleep_durations:
-                        observed = True
-                        break
-                    await real_sleep(0.01)
-            finally:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-
-        # BOOT-04 contract: the exact fallback warning must be emitted through
-        # the structured logger (no longer stdout).
-        # Caplog captures both formatter output and the raw logger record.
-        # Match against either the record's message or the rendered text so
-        # structlog processors (or the absence thereof) don't hide it.
-        all_text = "\n".join(
-            [r.getMessage() for r in caplog.records]
-            + [r.formatted if hasattr(r, "formatted") else "" for r in caplog.records]
-        )
-        assert (
-            "UPDATE DEFERRED: SteamCMD recovery failed; "
-            "starting existing server build (may be older)" in all_text
-        ), (
-            f"Expected FALLBACK_WARNING not found. Got records: "
-            f"{[(r.levelname, r.getMessage()) for r in caplog.records]}"
-        )
-        # Pre-check announcement is kept, but the update/restart notify is NOT
-        # issued for a deferred fallback.
-        announce_msgs = [c.args[0] for c in manager.announce_message_any.call_args_list]
-        assert any("Server update check in progress..." in a for a in announce_msgs)
-        assert not any(
-            "A new Palworld update has been downloaded" in a for a in announce_msgs
-        )
-        # No restart: start_server_with_verification only from startup.
-        manager.start_server_with_verification.assert_awaited_once()
+        return manager
 
     @pytest.mark.asyncio
-    async def test_update_loop_was_updated_still_announces(self, monkeypatch):
-        """BOOT-04 regression: periodic loop with was_updated=True still
-        announces the update in-game."""
+    async def test_update_loop_never_downloads_or_announces_when_up_to_date(self, monkeypatch):
+        """U03: CHECK_VERSION_UPDATE is read-only -- the loop never calls
+        download_server_files() and stays silent when no newer build exists."""
         import src.server_manager as sm
 
         real_sleep = asyncio.sleep
-        manager = MagicMock()
-        manager.__aenter__ = AsyncMock(return_value=manager)
-        manager.__aexit__ = AsyncMock(return_value=False)
-        manager.config.monitoring.mode = "none"
-        manager.config.steamcmd.check_version_update = True
-        manager.config.steamcmd.update_on_start = True
-        manager.generate_server_settings = MagicMock(return_value=True)
-        manager.generate_engine_settings = MagicMock(return_value=True)
-
-        async def fake_download():
-            return ServerDownloadResult(
-                success=True,
-                can_start=True,
-                was_updated=True,
-                recovery_attempted=False,
-                fallback_used=False,
-            )
-
-        manager.download_server_files = fake_download
-        manager.start_server_with_verification = AsyncMock(return_value=True)
-        manager.is_server_running = MagicMock(return_value=True)
-        manager.announce_message_any = AsyncMock(return_value=True)
-        manager.get_overall_status = MagicMock(
-            return_value={
-                "monitoring": {"monitoring_active": True},
-                "startup_completed": True,
-            }
-        )
-        mm = MagicMock()
-        mm.get_monitoring_status = MagicMock(return_value={"player_count": 0})
-        mm.event_dispatcher.discord_notifier = None
-        manager.get_monitoring_manager = MagicMock(return_value=mm)
+        manager = self._loop_manager()
+        manager.check_update_available = AsyncMock(return_value=(False, "100", "100"))
 
         config = MagicMock()
         config.server.name = "Test"
@@ -1156,7 +1035,7 @@ class TestSteamcmdRecoveryTransaction:
         config.monitoring.log_format_style = "plain"
         config.monitoring.mode = "none"
         config.paths.log_dir = "logs"
-        config.steamcmd.update_on_start = True
+        config.steamcmd.update_on_start = False
         config.steamcmd.check_version_update = True
 
         def fake_sleep(*args, **kwargs):
@@ -1168,27 +1047,162 @@ class TestSteamcmdRecoveryTransaction:
         monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
 
         task = asyncio.create_task(sm._async_main())
-        announced = False
         try:
             deadline = asyncio.get_event_loop().time() + 5
-            while not announced:
+            while manager.check_update_available.await_count < 2:
                 if asyncio.get_event_loop().time() > deadline:
-                    raise AssertionError("update loop never announced an update")
-                msgs = [
-                    c.args[0]
-                    for c in manager.announce_message_any.call_args_list
-                    if c.args
-                ]
-                if any("A new Palworld update has been downloaded" in m for m in msgs):
-                    announced = True
-                    break
+                    raise AssertionError("update loop never ran the read-only check")
                 await real_sleep(0.01)
         finally:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-        assert announced
+        manager.download_server_files.assert_not_awaited()
+        manager.announce_message_any.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_update_loop_available_update_announces_without_download(self, monkeypatch):
+        """U03: when a newer build exists, the loop notifies in-game and via
+        Discord, but never downloads or mutates live install files."""
+        import src.server_manager as sm
+
+        real_sleep = asyncio.sleep
+        manager = self._loop_manager()
+        manager.check_update_available = AsyncMock(return_value=(True, "23956071", "23956072"))
+        notifier = MagicMock()
+        notifier.notify_update_available = AsyncMock(return_value=True)
+        discord = MagicMock()
+        discord.enabled = True
+        discord.__aenter__ = AsyncMock(return_value=notifier)
+        discord.__aexit__ = AsyncMock(return_value=False)
+        manager.get_monitoring_manager.return_value.event_dispatcher.discord_notifier = discord
+
+        config = MagicMock()
+        config.server.name = "Test"
+        config.server.port = 8211
+        config.server.max_players = 32
+        config.monitoring.log_level = "info"
+        config.monitoring.log_format_style = "plain"
+        config.monitoring.mode = "none"
+        config.paths.log_dir = "logs"
+        config.steamcmd.update_on_start = False
+        config.steamcmd.check_version_update = True
+
+        def fake_sleep(*args, **kwargs):
+            return real_sleep(0)
+
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        monkeypatch.setattr(sm, "get_config", lambda: config)
+        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
+        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
+
+        task = asyncio.create_task(sm._async_main())
+        try:
+            deadline = asyncio.get_event_loop().time() + 5
+            while notifier.notify_update_available.await_count < 1:
+                if asyncio.get_event_loop().time() > deadline:
+                    raise AssertionError("update loop never notified an update")
+                await real_sleep(0.01)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+        manager.download_server_files.assert_not_awaited()
+        announce_msgs = [c.args[0] for c in manager.announce_message_any.call_args_list if c.args]
+        assert any("A new Palworld update is available" in msg for msg in announce_msgs)
+        notifier.notify_update_available.assert_awaited_with(
+            current_version="23956071",
+            new_version="23956072",
+            language="en",
+        )
+
+    @pytest.mark.asyncio
+    async def test_async_main_update_on_start_still_downloads_and_gates_start(self, monkeypatch):
+        """U03: UPDATE_ON_START still applies download_server_files() at start
+        and refuses to start when can_start is False."""
+        import src.server_manager as sm
+
+        manager = MagicMock()
+        manager.__aenter__ = AsyncMock(return_value=manager)
+        manager.__aexit__ = AsyncMock(return_value=False)
+        manager.download_server_files = AsyncMock(
+            return_value=ServerDownloadResult(success=False, can_start=False, was_updated=False)
+        )
+        manager.start_server_with_verification = AsyncMock(return_value=True)
+        manager.generate_server_settings = MagicMock(return_value=True)
+        manager.generate_engine_settings = MagicMock(return_value=True)
+        manager.is_server_running = MagicMock(return_value=False)
+        manager.config.monitoring.mode = "none"
+        manager.config.steamcmd.check_version_update = False
+
+        config = MagicMock()
+        config.server.name = "Test"
+        config.server.port = 8211
+        config.server.max_players = 32
+        config.monitoring.log_level = "info"
+        config.monitoring.log_format_style = "plain"
+        config.monitoring.mode = "none"
+        config.paths.log_dir = "logs"
+        config.steamcmd.update_on_start = True
+        config.steamcmd.check_version_update = False
+
+        monkeypatch.setattr(sm, "get_config", lambda: config)
+        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
+        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
+
+        exit_code = await sm._async_main()
+
+        assert exit_code == 1
+        manager.download_server_files.assert_awaited_once()
+        manager.start_server_with_verification.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_check_update_available_newer_build_detected(self, recovery_manager):
+        """U03: read-only build id comparison detects a newer public build."""
+        m = recovery_manager
+        m.config.steamcmd.app_id = 2394010
+        m.steamcmd_manager.read_installed_build_id = MagicMock(return_value="23956071")
+        m.steamcmd_manager.fetch_latest_build_id = AsyncMock(return_value="23956072")
+        result = await m.check_update_available()
+        assert result == (True, "23956071", "23956072")
+        m.steamcmd_manager.fetch_latest_build_id.assert_awaited_once_with(2394010)
+        m.steamcmd_manager.run_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_check_update_available_same_or_older_build_no_update(self, recovery_manager):
+        """U03: same or older remote build id reports no update."""
+        m = recovery_manager
+        m.config.steamcmd.app_id = 2394010
+        m.steamcmd_manager.read_installed_build_id = MagicMock(return_value="200")
+        for latest in ("200", "199"):
+            m.steamcmd_manager.fetch_latest_build_id = AsyncMock(return_value=latest)
+            result = await m.check_update_available()
+            assert result == (False, "200", latest)
+
+    @pytest.mark.asyncio
+    async def test_check_update_available_missing_installed_build_skips_query(
+        self, recovery_manager
+    ):
+        """U03: without a local build id the check does not query or guess."""
+        m = recovery_manager
+        m.config.steamcmd.app_id = 2394010
+        m.steamcmd_manager.read_installed_build_id = MagicMock(return_value=None)
+        m.steamcmd_manager.fetch_latest_build_id = AsyncMock()
+        result = await m.check_update_available()
+        assert result == (False, None, None)
+        m.steamcmd_manager.fetch_latest_build_id.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_check_update_available_latest_unavailable_no_update(self, recovery_manager):
+        """U03: SteamCMD app_info_print failure reports no update."""
+        m = recovery_manager
+        m.config.steamcmd.app_id = 2394010
+        m.steamcmd_manager.read_installed_build_id = MagicMock(return_value="100")
+        m.steamcmd_manager.fetch_latest_build_id = AsyncMock(return_value=None)
+        result = await m.check_update_available()
+        assert result == (False, "100", None)
 
     def _protected_snapshot(self, server_dir) -> dict:
         """Recursively hash EVERY protected file (PalServer.sh + all bytes
@@ -1197,9 +1211,13 @@ class TestSteamcmdRecoveryTransaction:
         roots = [server_dir / "PalServer.sh", server_dir / "Pal"]
         snapshot = {}
         for root in roots:
-            entries = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+            entries = (
+                [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+            )
             for p in entries:
-                snapshot[str(p.relative_to(server_dir))] = hashlib.sha256(p.read_bytes()).hexdigest()
+                snapshot[str(p.relative_to(server_dir))] = hashlib.sha256(
+                    p.read_bytes()
+                ).hexdigest()
         return snapshot
 
     def _make_protected_tree(self, server_dir, executable: bool):
@@ -1208,8 +1226,7 @@ class TestSteamcmdRecoveryTransaction:
         Returns the whole-tree snapshot {relative_path: sha256}."""
         pal_sh = server_dir / "PalServer.sh"
         pal_sh.write_bytes(
-            b"#!/bin/sh\n"
-            b"exec ./Pal/Binaries/Linux/PalServer-Linux-Shipping -publiclobby\n"
+            b"#!/bin/sh\n" b"exec ./Pal/Binaries/Linux/PalServer-Linux-Shipping -publiclobby\n"
         )
         if executable:
             pal_sh.chmod(0o755)
@@ -1296,7 +1313,8 @@ class TestSteamcmdRecoveryTransaction:
         moves = self._make_targets(tmp_path, app, which=("manifest", "downloading"))
         marker = self._marker(app)
         monkeypatch.setattr(
-            m, "_recover_steamcmd_metadata",
+            m,
+            "_recover_steamcmd_metadata",
             MagicMock(return_value=(False, None, [], "simulated rollback")),
         )
         m.steamcmd_manager.run_command = AsyncMock(return_value=(False, [marker]))
@@ -1359,23 +1377,22 @@ class TestSteamcmdRecoveryTransaction:
         assert m._build_update_commands() == base
 
     @pytest.mark.asyncio
-    async def test_non_0x6_failure_does_not_move_metadata(
-        self, recovery_manager, tmp_path
-    ):
+    async def test_non_0x6_failure_does_not_move_metadata(self, recovery_manager, tmp_path):
         """TEST-03: the non-0x6 fatal path leaves SteamCMD metadata in place."""
         m = recovery_manager
         app = m.config.steamcmd.app_id
         moves = self._make_targets(tmp_path, app, which=("manifest", "downloading"))
         m.steamcmd_manager.run_command = AsyncMock(
-            return_value=(False, ["Download failed: disk full", "ERROR! Failed to install app '2394010'."])
+            return_value=(
+                False,
+                ["Download failed: disk full", "ERROR! Failed to install app '2394010'."],
+            )
         )
         result = await m.download_server_files()
         assert result.success is False
         assert result.recovery_attempted is False
         assert len(m.steamcmd_manager.run_command.await_args_list) == 1
-        m.monitoring_manager.handle_error.assert_awaited_once_with(
-            "Server file download failed"
-        )
+        m.monitoring_manager.handle_error.assert_awaited_once_with("Server file download failed")
         # No recovery ran, so disposable metadata was never moved/retained.
         assert moves["manifest"].exists()
         assert moves["downloading"].exists()
@@ -1438,9 +1455,12 @@ class TestSteamcmdRecoveryTransaction:
         # immediately followed by its own exit; no interleaving).
         assert counter["n"] == 3
         assert events == [
-            ("run_entry", 1), ("run_exit", 1),
-            ("run_entry", 2), ("run_exit", 2),
-            ("run_entry", 3), ("run_exit", 3),
+            ("run_entry", 1),
+            ("run_exit", 1),
+            ("run_entry", 2),
+            ("run_exit", 2),
+            ("run_entry", 3),
+            ("run_exit", 3),
         ]
         # The second call's only run is strictly after the first retry's exit.
         assert events.index(("run_entry", 3)) > events.index(("run_exit", 2))
@@ -1458,3 +1478,233 @@ class TestSteamcmdRecoveryTransaction:
         assert r2.was_updated is False
         assert r2.can_start is False
         assert r2.fallback_used is False
+
+
+class TestGracefulShutdown:
+    """Graceful shutdown regression tests."""
+
+    @pytest.mark.asyncio
+    async def test_aexit_stops_server_before_cleaning_up_api_clients(self):
+        mgr = object.__new__(PalworldServerManager)
+        order = []
+
+        class Facade:
+            async def cleanup_clients(self):
+                order.append("cleanup_clients")
+
+        class ProcessManagerStub:
+            def is_server_running(self):
+                return True
+
+        class MonitoringStub:
+            async def stop_monitoring(self):
+                order.append("stop_monitoring")
+
+        class BackupStub:
+            async def stop_backup_scheduler(self):
+                order.append("stop_backup_scheduler")
+
+        async def stop_server(message):
+            order.append("stop_server")
+
+        mgr.api_facade = Facade()
+        mgr.process_manager = ProcessManagerStub()
+        mgr.monitoring_manager = MonitoringStub()
+        mgr.stop_server = stop_server
+        mgr._backup_manager = BackupStub()
+
+        await mgr.__aexit__(None, None, None)
+
+        assert order.index("stop_server") < order.index("cleanup_clients")
+        assert order[-1] == "cleanup_clients"
+        assert "stop_monitoring" in order
+        assert "stop_backup_scheduler" in order
+
+
+class TestShutdownSignals:
+    """Req 1/5: graceful SIGTERM/SIGINT handling and no SIGHUP reload."""
+
+    def test_install_and_remove_shutdown_signal_handlers(self):
+        import signal
+        import src.server_manager as sm
+
+        class FakeLoop:
+            def __init__(self):
+                self.handlers = {}
+                self.removed = []
+
+            def add_signal_handler(self, sig, callback, *args):
+                self.handlers[sig] = (callback, args)
+
+            def remove_signal_handler(self, sig):
+                self.removed.append(sig)
+                return True
+
+        loop = FakeLoop()
+        shutdown_event = asyncio.Event()
+        installed = sm._install_shutdown_signal_handlers(loop, shutdown_event)
+
+        assert set(installed) == {signal.SIGTERM, signal.SIGINT}
+        assert set(loop.handlers) == {signal.SIGTERM, signal.SIGINT}
+        callback, args = loop.handlers[signal.SIGTERM]
+        callback(*args)
+        assert shutdown_event.is_set()
+
+        sm._remove_shutdown_signal_handlers(loop, installed)
+        assert set(loop.removed) == {signal.SIGTERM, signal.SIGINT}
+
+    @pytest.mark.asyncio
+    async def test_async_main_sigterm_triggers_graceful_stop(self, monkeypatch):
+        import src.server_manager as sm
+
+        running = [True]
+        manager = MagicMock()
+        manager.__aenter__ = AsyncMock(return_value=manager)
+        manager.__aexit__ = AsyncMock(return_value=False)
+        manager.generate_server_settings = MagicMock(return_value=True)
+        manager.generate_engine_settings = MagicMock(return_value=True)
+        manager.start_server_with_verification = AsyncMock(return_value=True)
+        manager.get_overall_status = MagicMock(
+            return_value={
+                "monitoring": {"monitoring_active": True},
+                "startup_completed": True,
+            }
+        )
+        manager.is_server_running = MagicMock(side_effect=lambda: running[0])
+        stopped_messages = []
+
+        async def stop_server(message):
+            stopped_messages.append(message)
+            running[0] = False
+            return True
+
+        manager.stop_server = AsyncMock(side_effect=stop_server)
+        manager.logger = MagicMock()
+        manager.config = MagicMock()
+        manager.config.monitoring.mode = "none"
+        manager.config.steamcmd.check_version_update = False
+
+        config = MagicMock()
+        config.server.name = "Test"
+        config.server.port = 8211
+        config.server.max_players = 32
+        config.monitoring.log_level = "info"
+        config.monitoring.log_format_style = "plain"
+        config.monitoring.mode = "none"
+        config.paths.log_dir = "logs"
+        config.steamcmd.update_on_start = False
+        config.steamcmd.check_version_update = False
+
+        captured_events = []
+
+        def fake_install(loop, event):
+            captured_events.append(event)
+            return []
+
+        monkeypatch.setattr(sm, "get_config", lambda: config)
+        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
+        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
+        monkeypatch.setattr(sm, "_install_shutdown_signal_handlers", fake_install, raising=False)
+
+        task = asyncio.create_task(sm._async_main())
+        for _ in range(100):
+            await asyncio.sleep(0)
+            if captured_events:
+                break
+        assert captured_events, "signal handlers were not installed"
+        captured_events[0].set()
+        exit_code = await asyncio.wait_for(task, timeout=2)
+
+        assert exit_code == 0
+        assert stopped_messages == ["Server shutdown requested"]
+
+    @pytest.mark.asyncio
+    async def test_config_watcher_callback_reloads_in_process_without_signal(self, monkeypatch):
+        import src.server_manager as sm
+
+        manager = MagicMock()
+        manager.__aenter__ = AsyncMock(return_value=manager)
+        manager.__aexit__ = AsyncMock(return_value=False)
+        manager.generate_server_settings = MagicMock(return_value=True)
+        manager.generate_engine_settings = MagicMock(return_value=True)
+        manager.start_server_with_verification = AsyncMock(return_value=True)
+        manager.get_overall_status = MagicMock(
+            return_value={
+                "monitoring": {"monitoring_active": True},
+                "startup_completed": True,
+            }
+        )
+        manager.is_server_running = MagicMock(return_value=True)
+        manager.stop_server = AsyncMock(return_value=True)
+        manager.logger = MagicMock()
+        manager.process_manager = MagicMock()
+        manager.process_manager.reload_config = AsyncMock(return_value=True)
+        manager.config = MagicMock()
+        manager.config.monitoring.mode = "logs"
+        manager.config.steamcmd.check_version_update = False
+        manager.config_manager = MagicMock()
+        manager.config_manager.start_watching = AsyncMock()
+
+        config = MagicMock()
+        config.server.name = "Test"
+        config.server.port = 8211
+        config.server.max_players = 32
+        config.monitoring.log_level = "info"
+        config.monitoring.log_format_style = "plain"
+        config.monitoring.mode = "logs"
+        config.paths.log_dir = "logs"
+        config.steamcmd.update_on_start = False
+        config.steamcmd.check_version_update = False
+
+        captured_events = []
+
+        def fake_install(loop, event):
+            captured_events.append(event)
+            return []
+
+        monkeypatch.setattr(sm, "get_config", lambda: config)
+        monkeypatch.setattr(sm, "setup_logging", lambda **kwargs: None)
+        monkeypatch.setattr(sm, "PalworldServerManager", lambda cfg: manager)
+        monkeypatch.setattr(sm, "_install_shutdown_signal_handlers", fake_install, raising=False)
+
+        task = asyncio.create_task(sm._async_main())
+        try:
+            for _ in range(100):
+                await asyncio.sleep(0)
+                if manager.config_manager.start_watching.await_count and captured_events:
+                    break
+            assert manager.config_manager.start_watching.await_count
+            on_change = manager.config_manager.start_watching.call_args.kwargs["on_change"]
+            with patch("os.killpg") as mock_killpg:
+                await on_change()
+            assert not mock_killpg.called
+            assert manager.process_manager.reload_config.await_count == 0
+            assert captured_events
+            captured_events[0].set()
+        finally:
+            if captured_events:
+                captured_events[0].set()
+            else:
+                task.cancel()
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2)
+
+    def test_server_manager_source_has_no_sighup_killpg_reload(self):
+        import inspect
+        import src.server_manager as sm
+
+        source = inspect.getsource(sm)
+        assert "SIGHUP" not in source
+        assert "killpg" not in source
+
+    def test_entrypoint_shutdown_forwards_term_and_waits_without_force_kill(self):
+        import subprocess
+
+        script = Path(__file__).resolve().parents[1] / "docker" / "entrypoint.sh"
+        text = script.read_text()
+        assert "kill -KILL" not in text
+        assert "kill -9" not in text
+        assert 'kill -TERM "$SERVER_PID"' in text
+        assert "wait_for_server" in text
+        result = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr

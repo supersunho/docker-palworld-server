@@ -72,7 +72,7 @@ class ServerMonitor:
 
         self._check_interval = 30
         self._health_check_interval = 300
-        self._last_health_check = 0
+        self._last_health_check: float = 0
 
     def add_event_callback(
         self,

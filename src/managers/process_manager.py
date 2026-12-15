@@ -20,6 +20,30 @@ from ..protocols import IProcessManager
 class ProcessManager(IProcessManager):
     """Server process lifecycle management"""
 
+    _CHILD_ENV_ALLOWLIST = frozenset(
+        {
+            "PATH",
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "SHELL",
+            "LANG",
+            "TZ",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
+            "TERM",
+            "LD_LIBRARY_PATH",
+            "XDG_RUNTIME_DIR",
+            "XDG_CACHE_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "SteamAppId",
+            "SteamGameId",
+        }
+    )
+    _CHILD_ENV_PREFIXES = ("LC_", "FEX_", "STEAM_")
+
     def __init__(self, config: PalworldConfig, logger: Any):
         self.config = config
         self.logger = logger
@@ -29,6 +53,8 @@ class ProcessManager(IProcessManager):
         """Timestamp (time.time) when the server process was last started."""
         self._lifecycle_lock = asyncio.Lock()
         """Lock protecting start_server / stop_server concurrency."""
+        self._stop_in_progress = False
+        """State flag: a stop is in progress; concurrent starts are refused."""
 
     def is_server_running(self) -> bool:
         """Check if server is currently running"""
@@ -43,6 +69,9 @@ class ProcessManager(IProcessManager):
         """Build server startup options based on configuration"""
         options = []
         startup_cfg = self.config.server_startup
+
+        # SERVER_PORT is the single source for the Palworld listen port.
+        options.append(f"-port={self.config.server.port}")
 
         if (
             startup_cfg.use_performance_threads
@@ -66,7 +95,21 @@ class ProcessManager(IProcessManager):
 
         if startup_cfg.additional_options:
             additional_opts = shlex.split(startup_cfg.additional_options.strip())
-            options.extend(additional_opts)
+            filtered_opts = []
+            index = 0
+            while index < len(additional_opts):
+                opt = additional_opts[index]
+                if opt.startswith("-port="):
+                    index += 1
+                    continue
+                if opt == "-port":
+                    index += 1
+                    if index < len(additional_opts) and not additional_opts[index].startswith("-"):
+                        index += 1
+                    continue
+                filtered_opts.append(opt)
+                index += 1
+            options.extend(filtered_opts)
 
         return options
 
@@ -90,9 +133,32 @@ class ProcessManager(IProcessManager):
 
         return ["FEXBash", "-c", command]
 
+    def _build_child_environment(self) -> dict:
+        """Build a minimal allowlisted environment for the PalServer child.
+
+        Secrets (passwords, tokens, webhooks, cloud/CI credentials) must never
+        be inherited by the game server process. Only boot-critical variables
+        for FEX/Palworld and the runtime are preserved.
+        """
+        env = {}
+        for key, value in os.environ.items():
+            if key in self._CHILD_ENV_ALLOWLIST or key.startswith(self._CHILD_ENV_PREFIXES):
+                env[key] = value
+        return env
+
     async def start_server(self) -> bool:
         """Start Palworld server with dynamic configuration options"""
         async with self._lifecycle_lock:
+            # A stop transaction owns the lifecycle lock for its full
+            # duration; refuse overlap even if the lock is ever released early.
+            if self._stop_in_progress:
+                log_server_event(
+                    self.logger,
+                    "server_start_fail",
+                    "Server stop in progress; refusing concurrent start",
+                )
+                return False
+
             # Double-check after acquiring lock — a concurrent stop_server
             # may have just cleared server_process.
             if self.is_server_running():
@@ -121,6 +187,7 @@ class ProcessManager(IProcessManager):
                 self.server_process = subprocess.Popen(
                     full_cmd,
                     cwd=str(self.server_path),
+                    env=self._build_child_environment(),
                     stdout=None,
                     stderr=None,
                     text=True,
@@ -171,76 +238,88 @@ class ProcessManager(IProcessManager):
         message: str = "Server is shutting down",
         api_client: Optional[Any] = None,
     ) -> bool:
-        """Stop Palworld server gracefully and clean up zombie processes"""
+        """Stop Palworld server gracefully and clean up zombie processes.
+
+        The lifecycle lock is held for the whole stop transaction so a
+        concurrent ``start_server`` cannot spawn a second PalServer during
+        the graceful (announce/save/wait) window. ``server_process`` is kept
+        until the stop finishes and then cleared, so ``is_server_running``
+        reflects the real process until it is gone.
+        """
         async with self._lifecycle_lock:
             if not self.is_server_running():
                 log_server_event(self.logger, "server_stop", "Server is already stopped")
                 return True
 
-            # Capture and clear the process reference atomically under lock
-            # to prevent a concurrent start_server from racing with cleanup.
             process = self.server_process
-            self.server_process = None
-            self._process_start_time = None
+            if process is None:
+                log_server_event(self.logger, "server_stop", "Server is already stopped")
+                return True
 
-        # Lock released — the API wait is long, so don't hold the lock.
-        try:
-            if api_client and process is not None:
-                try:
-                    await api_client.announce_message(f"{message}. Shutting down in 30 seconds.")
-                    await asyncio.sleep(30)
-                    await api_client.shutdown_server(1, message)
-
-                    for _ in range(60):
-                        if process.poll() is not None:
-                            break
-                        await asyncio.sleep(1)
-                except Exception as e:
-                    self.logger.warning(f"API graceful shutdown failed: {e}")
-
-            if process is not None and process.poll() is None:
-                log_server_event(
-                    self.logger,
-                    "server_force_stop",
-                    "Attempting force termination of entire process group",
-                )
-
-                # Kill the entire process group (FEXBash + all child processes)
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
+            self._stop_in_progress = True
+            try:
+                if api_client:
                     try:
-                        process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
+                        await api_client.announce_message(
+                            f"{message}. Shutting down in 30 seconds."
+                        )
+                        await asyncio.sleep(30)
+                        await api_client.shutdown_server(1, message)
+
+                        for _ in range(60):
+                            if process.poll() is not None:
+                                break
+                            await asyncio.sleep(1)
+                    except Exception as e:
+                        self.logger.warning(f"API graceful shutdown failed: {e}")
+
+                if process.poll() is None:
+                    log_server_event(
+                        self.logger,
+                        "server_force_stop",
+                        "Attempting force termination of entire process group",
+                    )
+
+                    # Kill the entire process group (FEXBash + all child processes)
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
                         try:
-                            process.wait(timeout=5)
+                            await asyncio.to_thread(process.wait, timeout=10)
                         except subprocess.TimeoutExpired:
-                            pass
-                except ProcessLookupError:
-                    # Process group already terminated
-                    pass
+                            os.killpg(process.pid, signal.SIGKILL)
+                            try:
+                                await asyncio.to_thread(process.wait, timeout=5)
+                            except subprocess.TimeoutExpired:
+                                pass
+                    except ProcessLookupError:
+                        # Process group already terminated
+                        pass
 
-            # Clean up zombie process
-            if process is not None:
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    pass
-                except Exception:
-                    pass
+                # Clean up zombie process
+                if process.poll() is None:
+                    try:
+                        await asyncio.to_thread(process.wait, timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    except Exception:
+                        pass
 
-            log_server_event(self.logger, "server_stop_complete", "Server stopped successfully")
-            return True
+                log_server_event(self.logger, "server_stop_complete", "Server stopped successfully")
+                return True
 
-        except Exception as e:
-            log_server_event(self.logger, "server_stop_fail", f"Server stop error: {e}")
-            return False
+            except Exception as e:
+                log_server_event(self.logger, "server_stop_fail", f"Server stop error: {e}")
+                return False
+            finally:
+                self._stop_in_progress = False
+                self.server_process = None
+                self._process_start_time = None
 
     async def send_signal(self, sig: int) -> bool:
         """Send a signal to the server process group.
 
         Args:
-            sig: Signal number (e.g., signal.SIGHUP, signal.SIGTERM).
+            sig: Signal number (e.g., signal.SIGTERM, signal.SIGSTOP, signal.SIGCONT).
 
         Returns:
             True if signal was sent, False if server is not running.
@@ -272,22 +351,6 @@ class ProcessManager(IProcessManager):
         except Exception as e:
             self.logger.error(f"Failed to send signal: {e}")
             return False
-
-    async def reload_config(self) -> bool:
-        """Trigger configuration reload by sending SIGHUP to the server.
-
-        Returns True if SIGHUP was sent, False otherwise.
-        """
-        result = await self.send_signal(signal.SIGHUP)
-        if result:
-            log_server_event(
-                self.logger, "config_hot_reload", "SIGHUP sent to server for config reload"
-            )
-        else:
-            log_server_event(
-                self.logger, "config_hot_reload_fail", "Could not send SIGHUP — server not running"
-            )
-        return result
 
     async def pause_server(self) -> bool:
         """Pause the server process by sending SIGSTOP.
@@ -331,6 +394,7 @@ class ProcessManager(IProcessManager):
                 and startup_cfg.disable_async_loading
                 and startup_cfg.use_multithread_for_ds
             ),
+            "port": self.config.server.port,
             "query_port": startup_cfg.query_port,
             "public_lobby": startup_cfg.enable_public_lobby,
             "log_format": startup_cfg.log_format,

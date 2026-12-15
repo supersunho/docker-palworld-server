@@ -5,6 +5,8 @@ Waits for REST API to be ready before starting monitoring systems
 """
 
 import asyncio
+import contextlib
+import signal
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -49,9 +51,18 @@ class ServerDownloadResult:
 # installation after a failed SteamCMD recovery (D-08). Exact literal stays
 # stable as part of the BOOT-02 acceptance contract.
 FALLBACK_WARNING = (
-    "UPDATE DEFERRED: SteamCMD recovery failed; "
-    "starting existing server build (may be older)"
+    "UPDATE DEFERRED: SteamCMD recovery failed; " "starting existing server build (may be older)"
 )
+
+
+def _is_newer_build(latest: str | None, installed: str | None) -> bool:
+    """True only when the latest build id is newer than the installed one."""
+    if not latest or not installed:
+        return False
+    try:
+        return int(latest) > int(installed)
+    except (TypeError, ValueError):
+        return latest != installed
 
 
 async def wait_for_api_ready(manager, max_wait_time: int = 60, check_interval: int = 2) -> bool:
@@ -222,17 +233,28 @@ class PalworldServerManager:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Cleanup all components"""
-        await self.api_facade.cleanup_clients()
+        """Cleanup all components.
 
+        The running server is stopped gracefully *before* API clients are
+        cleaned up so REST/RCON remain available for announce/save/shutdown.
+        """
         if hasattr(self, "monitoring_manager"):
             await self.monitoring_manager.stop_monitoring()
 
         if self.process_manager.is_server_running():
             await self.stop_server("System shutdown")
 
-        if self._backup_manager:
+        if getattr(self, "_backup_manager", None):
             await self._backup_manager.stop_backup_scheduler()
+
+        config_manager = getattr(self, "config_manager", None)
+        if config_manager is not None and hasattr(config_manager, "stop_watching"):
+            try:
+                await config_manager.stop_watching()
+            except Exception as e:
+                self.logger.warning(f"Failed to stop config watcher: {e}")
+
+        await self.api_facade.cleanup_clients()
 
     def _ensure_directories(self) -> None:
         """Create necessary directories for server operation"""
@@ -339,9 +361,7 @@ class PalworldServerManager:
         - Never deletes the snapshot automatically.
         """
         server_dir = self.config.paths.server_dir
-        targets = [
-            t for t in self._steamcmd_recovery_targets() if t.exists() or t.is_symlink()
-        ]
+        targets = [t for t in self._steamcmd_recovery_targets() if t.exists() or t.is_symlink()]
         if not targets:
             return True, None, [], None
 
@@ -380,7 +400,10 @@ class PalworldServerManager:
                 snapshot.mkdir(parents=True, exist_ok=False)
                 break
             except FileExistsError:
-                snapshot = recovery_root / f"app-{self.config.steamcmd.app_id}-{base_timestamp}-{attempt + 1}"
+                snapshot = (
+                    recovery_root
+                    / f"app-{self.config.steamcmd.app_id}-{base_timestamp}-{attempt + 1}"
+                )
             except OSError as exc:
                 return False, None, [], f"snapshot creation failed: {exc}"
         else:
@@ -483,9 +506,7 @@ class PalworldServerManager:
                 self.logger, "server_download_start", "Starting Palworld server file download"
             )
             commands = self._build_update_commands()
-            success, output_lines = await self.steamcmd_manager.run_command(
-                commands, timeout=1800
-            )
+            success, output_lines = await self.steamcmd_manager.run_command(commands, timeout=1800)
             if success:
                 was_updated = True
                 for line in output_lines:
@@ -497,9 +518,7 @@ class PalworldServerManager:
                     "server_download_complete",
                     "Server file download completed",
                 )
-                return ServerDownloadResult(
-                    success=True, can_start=True, was_updated=was_updated
-                )
+                return ServerDownloadResult(success=True, can_start=True, was_updated=was_updated)
 
             # Initial command failed. Exact Issue #25 recovery applies only to
             # the exact app + state 0x6 marker; any other failure preserves
@@ -585,6 +604,42 @@ class PalworldServerManager:
                 was_updated=False,
                 recovery_attempted=False,
             )
+
+    async def check_update_available(self) -> tuple[bool, Optional[str], Optional[str]]:
+        """Read-only update check for the running server.
+
+        Compares the installed build id from the local appmanifest with the
+        latest public build id reported by SteamCMD ``app_info_print``.
+        Never downloads files or modifies the live installation. Returns
+        ``(update_available, installed_build_id, latest_build_id)``.
+        """
+        app_id = self.config.steamcmd.app_id
+        manifest_path = self.config.paths.server_dir / "steamapps" / f"appmanifest_{app_id}.acf"
+        installed = self.steamcmd_manager.read_installed_build_id(manifest_path)
+        if installed is None:
+            log_server_event(
+                self.logger,
+                "update_check_unavailable",
+                "Installed build id unavailable; skipping update check",
+                app_id=app_id,
+                manifest_path=str(manifest_path),
+            )
+            return False, None, None
+
+        latest = await self.steamcmd_manager.fetch_latest_build_id(app_id)
+        if latest is None:
+            log_server_event(
+                self.logger,
+                "update_check_unavailable",
+                "Latest build id unavailable; skipping update check",
+                app_id=app_id,
+                installed_build=installed,
+            )
+            return False, installed, None
+
+        if _is_newer_build(latest, installed):
+            return True, installed, latest
+        return False, installed, latest
 
     def is_server_running(self) -> bool:
         """Check if server is currently running"""
@@ -735,21 +790,39 @@ class PalworldServerManager:
         return self._startup_completed
 
 
-async def _async_main():
-    """Main production server function with API readiness verification"""
-    config = get_config()
-    setup_logging(
-        log_level=config.monitoring.log_level,
-        log_format_style=config.monitoring.log_format_style,
-        log_dir=config.paths.log_dir,
-        enable_console=True,
-        enable_file=True,
-    )
-    print("Starting Palworld Dedicated Server")
-    print(f"   Server: {config.server.name}")
-    print(f"   Port: {config.server.port}")
-    print(f"   Max Players: {config.server.max_players}")
+def _install_shutdown_signal_handlers(loop, shutdown_event):
+    """Install SIGTERM/SIGINT handlers for graceful shutdown.
 
+    The signal handler only records the request; the running coroutine
+    performs the announce/save/REST shutdown and process wait in order.
+    """
+    installed = []
+
+    def _request_shutdown(sig):
+        if not shutdown_event.is_set():
+            print(f"Received {sig.name}; initiating graceful shutdown...")
+            shutdown_event.set()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, _request_shutdown, sig)
+            installed.append(sig)
+        except (NotImplementedError, RuntimeError):
+            continue
+    return installed
+
+
+def _remove_shutdown_signal_handlers(loop, installed_signals):
+    """Remove shutdown signal handlers installed on the event loop."""
+    for sig in installed_signals:
+        try:
+            loop.remove_signal_handler(sig)
+        except (NotImplementedError, RuntimeError):
+            pass
+
+
+async def _run_manager(config, shutdown_event):
+    """Run the server manager until it stops or shutdown is requested."""
     async with PalworldServerManager(config) as manager:
         if config.steamcmd.update_on_start:
             print("Downloading/updating server files...")
@@ -757,6 +830,10 @@ async def _async_main():
             if not result.can_start:
                 print("Server file download failed")
                 return 1
+
+        if shutdown_event.is_set():
+            print("Shutdown requested; exiting before server start")
+            return 0
 
         print("Generating server settings...")
         if not manager.generate_server_settings():
@@ -776,39 +853,41 @@ async def _async_main():
             print(f"Monitoring active: {status['monitoring']['monitoring_active']}")
             print(f"Startup completed: {status['startup_completed']}")
 
-            # Start config file watching for hot-reload
+            # Start config file watching for in-process regeneration
             config_hot_reload = manager.config.monitoring.mode in ("logs", "prometheus", "both")
             if config_hot_reload:
 
                 async def on_config_change():
                     """Callback when config files have been regenerated.
-                    Attempts to trigger hot-reload via SIGHUP.
+
+                    ConfigManager has already validated and atomically replaced
+                    the INI files in-process. PalServer cannot safely reload INI
+                    via a signal, so the change applies on the next restart.
                     """
-                    sent = await manager.process_manager.reload_config()
-                    if sent:
-                        log_server_event(
-                            manager.logger,
-                            "config_hot_reload",
-                            "Configuration hot-reloaded via SIGHUP",
-                        )
-                    else:
-                        log_server_event(
-                            manager.logger,
-                            "config_hot_reload_fail",
-                            "Hot-reload queued - will apply on next server restart",
-                        )
+                    log_server_event(
+                        manager.logger,
+                        "config_reload_deferred",
+                        "Configuration files regenerated in-process; "
+                        "changes apply on next server restart",
+                    )
 
                 await manager.config_manager.start_watching(
                     check_interval=30, on_change=on_config_change
                 )
                 print("Config hot-reload watcher started (30s polling)")
 
+            update_check_task: Optional[asyncio.Task] = None
             try:
                 # Start update-check background task if enabled
                 if manager.config.steamcmd.check_version_update:
 
                     async def _check_update_loop():
-                        """Periodically check for server updates and notify if found."""
+                        """Periodically check for a newer build and notify only.
+
+                        Read-only while the server runs: never downloads or
+                        modifies live install files. UPDATE_ON_START applies
+                        the update on the next server start.
+                        """
                         check_interval = 6 * 3600  # Every 6 hours
                         await asyncio.sleep(5 * 60)  # Initial delay: wait 5 min after startup
                         while True:
@@ -822,19 +901,20 @@ async def _async_main():
                                     "update_check",
                                     "Periodic update check started",
                                 )
-                                await manager.announce_message_any(
-                                    "Server update check in progress..."
+                                update_available, current_build, latest_build = (
+                                    await manager.check_update_available()
                                 )
-                                result = await manager.download_server_files()
-                                if result.success and result.was_updated:
+                                if update_available:
                                     log_server_event(
                                         manager.logger,
                                         "update_available",
                                         "Palworld update detected",
+                                        current_build=current_build,
+                                        latest_build=latest_build,
                                     )
                                     # Notify in-game via RCON
                                     await manager.announce_message_any(
-                                        "A new Palworld update has been downloaded. "
+                                        "A new Palworld update is available. "
                                         "It will be applied on next server restart."
                                     )
                                     # Notify via Discord
@@ -844,29 +924,11 @@ async def _async_main():
                                     if discord and discord.enabled:
                                         async with discord as notifier:
                                             await notifier.notify_update_available(
-                                                current_version="current",
-                                                new_version="new",
+                                                current_version=current_build or "current",
+                                                new_version=latest_build or "new",
                                                 language=manager.config.language,
                                             )
-                                elif result.fallback_used:
-                                    # BOOT-04/D-09..D-11: recovery failed and we
-                                    # start an existing (possibly older) build.
-                                    # Deferred update: no restart, no in-game/
-                                    # Discord announcement; retried next cycle.
-                                    log_server_event(
-                                        manager.logger,
-                                        "update_fallback",
-                                        FALLBACK_WARNING,
-                                    )
-                                elif result.can_start is False:
-                                    # No startable build remains: fatal outcome.
-                                    # Do not announce an update.
-                                    log_server_event(
-                                        manager.logger,
-                                        "update_fatal",
-                                        "Update failed; no startable build remains (fatal)",
-                                    )
-                                elif result.success and not result.was_updated:
+                                else:
                                     log_server_event(
                                         manager.logger,
                                         "update_noop",
@@ -880,14 +942,26 @@ async def _async_main():
                                 )
                             await asyncio.sleep(check_interval)
 
-                    asyncio.create_task(_check_update_loop())
+                    update_check_task = asyncio.create_task(_check_update_loop())
 
                 print("Server operational. Monitoring in progress...")
 
                 _last_status_time = 0
 
-                while manager.is_server_running():
-                    await asyncio.sleep(60)
+                if shutdown_event.is_set():
+                    print("Received shutdown signal...")
+                    await manager.stop_server("Server shutdown requested")
+
+                while manager.is_server_running() and not shutdown_event.is_set():
+                    try:
+                        await asyncio.wait_for(shutdown_event.wait(), timeout=60)
+                    except asyncio.TimeoutError:
+                        pass
+
+                    if shutdown_event.is_set():
+                        print("Received shutdown signal...")
+                        await manager.stop_server("Server shutdown requested")
+                        break
 
                     monitoring_status = manager.get_monitoring_manager().get_monitoring_status()
                     current_players = monitoring_status.get("player_count", 0)
@@ -903,12 +977,41 @@ async def _async_main():
             except KeyboardInterrupt:
                 print("Received shutdown signal...")
                 await manager.stop_server("Server shutdown requested")
+            finally:
+                if update_check_task is not None and not update_check_task.done():
+                    update_check_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await update_check_task
         else:
             print("Failed to start Palworld server")
             return 1
 
     print("Palworld server manager stopped")
     return 0
+
+
+async def _async_main():
+    """Main production server function with API readiness verification"""
+    config = get_config()
+    setup_logging(
+        log_level=config.monitoring.log_level,
+        log_format_style=config.monitoring.log_format_style,
+        log_dir=config.paths.log_dir,
+        enable_console=True,
+        enable_file=True,
+    )
+    print("Starting Palworld Dedicated Server")
+    print(f"   Server: {config.server.name}")
+    print(f"   Port: {config.server.port}")
+    print(f"   Max Players: {config.server.max_players}")
+
+    loop = asyncio.get_running_loop()
+    shutdown_event = asyncio.Event()
+    installed_signals = _install_shutdown_signal_handlers(loop, shutdown_event)
+    try:
+        return await _run_manager(config, shutdown_event)
+    finally:
+        _remove_shutdown_signal_handlers(loop, installed_signals)
 
 
 def main():

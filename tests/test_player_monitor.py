@@ -43,9 +43,7 @@ class TestPlayerMonitor:
     def test_add_system_callback(self, monitor):
         """FS-15.3: System callbacks are tracked separately."""
         cb = AsyncMock()
-        monitor.add_event_callback(
-            PlayerEventType.JOINED, cb, is_system_callback=True
-        )
+        monitor.add_event_callback(PlayerEventType.JOINED, cb, is_system_callback=True)
         assert cb in monitor._system_callbacks[PlayerEventType.JOINED]
 
     def test_remove_event_callback(self, monitor):
@@ -57,9 +55,7 @@ class TestPlayerMonitor:
     def test_remove_system_callback(self, monitor):
         """FS-15.4: Removing a system callback clears both lists."""
         cb = AsyncMock()
-        monitor.add_event_callback(
-            PlayerEventType.JOINED, cb, is_system_callback=True
-        )
+        monitor.add_event_callback(PlayerEventType.JOINED, cb, is_system_callback=True)
         monitor.remove_event_callback(PlayerEventType.JOINED, cb)
         assert cb not in monitor._event_callbacks[PlayerEventType.JOINED]
         assert cb not in monitor._system_callbacks[PlayerEventType.JOINED]
@@ -99,9 +95,7 @@ class TestPlayerMonitor:
         """FS-15.4: Only user callbacks cleared."""
         sys_cb = AsyncMock()
         user_cb = AsyncMock()
-        monitor.add_event_callback(
-            PlayerEventType.JOINED, sys_cb, is_system_callback=True
-        )
+        monitor.add_event_callback(PlayerEventType.JOINED, sys_cb, is_system_callback=True)
         monitor.add_event_callback(PlayerEventType.JOINED, user_cb)
         monitor.clear_user_callbacks()
         assert sys_cb in monitor._event_callbacks[PlayerEventType.JOINED]
@@ -111,9 +105,7 @@ class TestPlayerMonitor:
         """FS-15.4: clear_user_callbacks with explicit event_type."""
         sys_cb = AsyncMock()
         user_cb = AsyncMock()
-        monitor.add_event_callback(
-            PlayerEventType.LEFT, sys_cb, is_system_callback=True
-        )
+        monitor.add_event_callback(PlayerEventType.LEFT, sys_cb, is_system_callback=True)
         monitor.add_event_callback(PlayerEventType.LEFT, user_cb)
         monitor.clear_user_callbacks(PlayerEventType.LEFT)
         assert sys_cb in monitor._event_callbacks[PlayerEventType.LEFT]
@@ -276,21 +268,18 @@ class TestPlayerMonitor:
             # Simulate one cycle then shutdown
             monitor._shutdown_event.set()
 
-        with patch.object(
-            monitor, "_monitoring_loop", side_effect=_loop_side_effect
-        ):
+        with patch.object(monitor, "_monitoring_loop", side_effect=_loop_side_effect):
             await monitor.start_monitoring()
         assert monitor._monitoring_active is False
 
     @pytest.mark.asyncio
     async def test_start_monitoring_exception_in_loop(self, monitor):
         """FS-15.6: start_monitoring catches exception from loop."""
+
         async def _loop_that_raises():
             raise RuntimeError("loop exploded")
 
-        with patch.object(
-            monitor, "_monitoring_loop", side_effect=_loop_that_raises
-        ):
+        with patch.object(monitor, "_monitoring_loop", side_effect=_loop_that_raises):
             await monitor.start_monitoring()
         assert monitor._monitoring_active is False
 
@@ -316,9 +305,7 @@ class TestPlayerMonitor:
     @pytest.mark.asyncio
     async def test_monitoring_loop_single_cycle(self, monitor):
         """FS-15.6: _monitoring_loop runs one cycle then shuts down."""
-        monitor.api_manager.get_players = AsyncMock(
-            return_value=[{"name": "P1"}, {"name": "P2"}]
-        )
+        monitor.api_manager.get_players = AsyncMock(return_value=[{"name": "P1"}, {"name": "P2"}])
         monitor._check_interval = 0.01
 
         # Shutdown after first cycle
@@ -335,9 +322,7 @@ class TestPlayerMonitor:
     async def test_monitoring_loop_first_check(self, monitor):
         """FS-15.6: _monitoring_loop handles first check path."""
         monitor._first_check = True
-        monitor.api_manager.get_players = AsyncMock(
-            return_value=[{"name": "X"}]
-        )
+        monitor.api_manager.get_players = AsyncMock(return_value=[{"name": "X"}])
         monitor._check_interval = 0.01
 
         async def fake_wait(**kwargs):
@@ -400,9 +385,7 @@ class TestPlayerMonitor:
     @pytest.mark.asyncio
     async def test_monitoring_loop_process_changes_raises(self, monitor):
         """FS-15.6: _monitoring_loop catches exception from _process_player_changes."""
-        monitor.api_manager.get_players = AsyncMock(
-            return_value=[{"name": "P1"}, {"name": "P2"}]
-        )
+        monitor.api_manager.get_players = AsyncMock(return_value=[{"name": "P1"}, {"name": "P2"}])
         monitor._check_interval = 0.01
 
         wf_count = 0
@@ -555,18 +538,14 @@ class TestPlayerMonitor:
     @pytest.mark.asyncio
     async def test_get_players_dict_with_data_key(self, monitor):
         """FS-15.2: Parses dict with 'data' key."""
-        monitor.api_manager.get_players = AsyncMock(
-            return_value={"data": [{"name": "A"}]}
-        )
+        monitor.api_manager.get_players = AsyncMock(return_value={"data": [{"name": "A"}]})
         result = await monitor._get_current_players()
         assert result == {"A"}
 
     @pytest.mark.asyncio
     async def test_get_players_dict_unexpected_structure(self, monitor):
         """FS-15.2: Dict with unexpected keys returns empty set."""
-        monitor.api_manager.get_players = AsyncMock(
-            return_value={"unexpected": [{"name": "X"}]}
-        )
+        monitor.api_manager.get_players = AsyncMock(return_value={"unexpected": [{"name": "X"}]})
         result = await monitor._get_current_players()
         assert result == set()
 
@@ -580,9 +559,7 @@ class TestPlayerMonitor:
     @pytest.mark.asyncio
     async def test_get_players_none_retries(self, monitor):
         """FS-15.2: None response triggers retries."""
-        monitor.api_manager.get_players = AsyncMock(
-            side_effect=[None, None, None]
-        )
+        monitor.api_manager.get_players = AsyncMock(side_effect=[None, None, None])
         with patch("src.monitoring.player_monitor.asyncio.sleep", new_callable=AsyncMock):
             result = await monitor._get_current_players()
         assert result is None
@@ -623,10 +600,10 @@ class TestPlayerMonitor:
         monitor.api_manager.get_players = AsyncMock(
             return_value=[
                 {"name": "Valid"},
-                {"name": ""},           # empty
-                {"name": "   "},        # whitespace only
+                {"name": ""},  # empty
+                {"name": "   "},  # whitespace only
                 {"playerName": "Alt"},  # alternate field
-                {},                     # no name field at all
+                {},  # no name field at all
             ]
         )
         result = await monitor._get_current_players()
@@ -635,9 +612,7 @@ class TestPlayerMonitor:
     @pytest.mark.asyncio
     async def test_get_players_non_dict_in_list(self, monitor):
         """FS-15.2: Non-dict entries in list are skipped."""
-        monitor.api_manager.get_players = AsyncMock(
-            return_value=[{"name": "A"}, "not_a_dict", 42]
-        )
+        monitor.api_manager.get_players = AsyncMock(return_value=[{"name": "A"}, "not_a_dict", 42])
         result = await monitor._get_current_players()
         assert result == {"A"}
 

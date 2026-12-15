@@ -1,4 +1,7 @@
-.PHONY: build test test-all test-integration test-slow lint typecheck coverage clean dev precommit
+PYTHON ?= .venv/bin/python
+
+.PHONY: build build-nocache build-dev test test-all test-unit test-integration test-slow \
+	test-match coverage lint typecheck format fmtcheck version-check clean dev precommit help
 
 # ── Build ───────────────────────────────────────────────────────────────
 
@@ -19,58 +22,66 @@ build-dev:
 
 # ── Test ────────────────────────────────────────────────────────────────
 
-## Run unit tests (fast, default)
+## Run full test suite (matches CI)
 test:
-	.venv/bin/python -m pytest --tb=short -v -m "unit and not slow"
+	$(PYTHON) -m pytest --tb=short -v
 
-## Run full test suite (unit + integration + slow)
+## Run full test suite (alias for test)
 test-all:
-	.venv/bin/python -m pytest --tb=short -v
+	$(PYTHON) -m pytest --tb=short -v
+
+## Run unit tests only (fast)
+test-unit:
+	$(PYTHON) -m pytest --tb=short -v -m "unit and not slow"
 
 ## Run integration tests only
 test-integration:
-	.venv/bin/python -m pytest --tb=short -v -m "integration"
+	$(PYTHON) -m pytest --tb=short -v -m "integration"
 
 ## Run slow tests only
 test-slow:
-	.venv/bin/python -m pytest --tb=short -v -m "slow"
+	$(PYTHON) -m pytest --tb=short -v -m "slow"
 
-## Run tests with coverage
+## Run tests with coverage (matches CI threshold)
 coverage:
-	.venv/bin/python -m pytest --tb=short -v --cov=src --cov-report=term-missing
+	$(PYTHON) -m pytest --tb=short -v --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=75
 
 ## Run tests matching keyword (e.g. make test-match k=backup)
 test-match:
-	.venv/bin/python -m pytest --tb=short -v -k $(k)
+	$(PYTHON) -m pytest --tb=short -v -k $(k)
 
 # ── Lint ────────────────────────────────────────────────────────────────
 
-## Lint with flake8
+## Lint with flake8 (matches CI)
 lint:
-	.venv/bin/python -m flake8 src/ scripts/ tests/ --max-line-length=100 --per-file-ignores="src/config/base.py:F401,F811"
+	$(PYTHON) -m flake8 src scripts tests --max-line-length=100 --extend-ignore=E203,W503,E501,F401 --per-file-ignores="src/config/base.py:F401,F811,tests/*:F841,E731,F541"
 
-## Type check with mypy
+## Type check with mypy (matches CI)
 typecheck:
-	.venv/bin/python -m mypy src/ --ignore-missing-imports --follow-imports=silent
+	$(PYTHON) -m mypy src
 
 ## Format with black
 format:
-	.venv/bin/python -m black src/ tests/
+	$(PYTHON) -m black src scripts tests
 
-## Check formatting (CI gate)
+## Check formatting with black
 fmtcheck:
-	.venv/bin/python -m black --check src/ tests/
+	$(PYTHON) -m black --check src scripts tests
+
+## Check version consistency across project files
+version-check:
+	$(PYTHON) scripts/check_versions.py
 
 # ── Setup ───────────────────────────────────────────────────────────────
 
 ## Install dev dependencies
 dev:
-	.venv/bin/pip install -e '.[dev]'
-	.venv/bin/pre-commit install
+	$(PYTHON) -m pip install -e '.[dev]'
+	$(PYTHON) -m pre_commit install
 
 ## Install pre-commit hooks
 precommit:
-	.venv/bin/pre-commit install
+	$(PYTHON) -m pre_commit install
 
 # ── Clean ───────────────────────────────────────────────────────────────
 
@@ -92,17 +103,20 @@ help:
 	@echo "  build-nocache Full rebuild (no cache)"
 	@echo ""
 	@echo "Test:"
-	@echo "  test            Run unit tests (fast, default)"
-	@echo "  test-all        Run full test suite (unit + integration + slow)"
+	@echo "  test            Run full test suite (matches CI)"
+	@echo "  test-all        Run full test suite (alias for test)"
+	@echo "  test-unit       Run unit tests only (fast)"
 	@echo "  test-integration Run integration tests only"
 	@echo "  test-slow       Run slow tests only"
-	@echo "  coverage        Run tests with coverage report"
+	@echo "  coverage        Run tests with coverage report (CI threshold)"
 	@echo "  test-match      Run tests matching keyword (k=keyword)"
 	@echo ""
 	@echo "Lint:"
-	@echo "  lint         Run flake8"
-	@echo "  typecheck    Run mypy type checker"
+	@echo "  lint         Run flake8 (matches CI)"
+	@echo "  typecheck    Run mypy src (matches CI)"
 	@echo "  format       Format with black"
+	@echo "  fmtcheck     Check formatting with black"
+	@echo "  version-check Check version consistency across project files"
 	@echo ""
 	@echo "Setup:"
 	@echo "  dev          Install dev dependencies"

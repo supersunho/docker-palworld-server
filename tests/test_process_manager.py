@@ -3,6 +3,7 @@
 import pytest
 import asyncio
 import time
+import inspect
 import signal
 from unittest.mock import MagicMock, AsyncMock, patch, PropertyMock
 from pathlib import Path
@@ -126,7 +127,32 @@ class TestProcessManager:
         startup_cfg.log_format = "text"
         startup_cfg.enable_public_lobby = False
         opts = manager._build_startup_options()
-        assert opts == ["-queryport=27015"]
+        assert opts == ["-port=8211", "-queryport=27015"]
+
+    def test_build_startup_options_includes_configured_server_port(self, manager):
+        """R7: SERVER_PORT is passed to PalServer as -port=<port>."""
+        manager.config.server.port = 9000
+        manager.config.server_startup.additional_options = ""
+        opts = manager._build_startup_options()
+        assert "-port=9000" in opts
+
+    def test_build_startup_options_deduplicates_port_from_additional_options(self, manager):
+        """Generated -port is authoritative and additional -port is dropped."""
+        manager.config.server.port = 8211
+        manager.config.server_startup.additional_options = "-port=9999 --foo=bar"
+        opts = manager._build_startup_options()
+        port_options = [opt for opt in opts if opt.startswith("-port")]
+        assert port_options == ["-port=8211"]
+        assert "--foo=bar" in opts
+
+    def test_build_startup_options_deduplicates_space_separated_port(self, manager):
+        manager.config.server.port = 8211
+        manager.config.server_startup.additional_options = "-port 9999 --baz"
+        opts = manager._build_startup_options()
+        port_options = [opt for opt in opts if opt.startswith("-port")]
+        assert port_options == ["-port=8211"]
+        assert "9999" not in opts
+        assert "--baz" in opts
 
     def test_build_server_command_path_with_spaces(self, manager):
         """SEC-3.7: Path with spaces is properly quoted via shlex.join."""
@@ -183,12 +209,10 @@ class TestProcessManager:
             result = asyncio.run(manager.send_signal(signal.SIGTERM))
             assert result is False
 
-    def test_reload_config_sends_sighup(self, manager):
-        """FS-10.x: reload_config delegates to send_signal with SIGHUP."""
-        with patch.object(manager, "send_signal", new=AsyncMock(return_value=True)) as mock_send:
-            result = asyncio.run(manager.reload_config())
-            assert result is True
-            mock_send.assert_called_once_with(signal.SIGHUP)
+    def test_reload_config_removed_no_sighup_hot_reload(self, manager):
+        """SIGHUP hot reload is removed/replaced; no signal-based reload path."""
+        assert not hasattr(manager, "reload_config")
+        assert "SIGHUP" not in inspect.getsource(ProcessManager)
 
     def test_pause_and_resume_server(self, manager):
         """FS-10.x: pause and resume delegate to send_signal."""
@@ -264,16 +288,8 @@ class TestProcessManager:
         startup_cfg.additional_options = ""
         summary = manager.get_startup_options_summary()
         assert summary["performance_optimization"] is False
-        assert summary["options_count"] == 1
-        assert summary["generated_options"] == ["-queryport=27015"]
-
-    def test_reload_config_signal_failure(self, manager):
-        """FS-10.x: reload_config returns False when send_signal fails."""
-        from unittest.mock import AsyncMock
-
-        with patch.object(manager, "send_signal", new=AsyncMock(return_value=False)):
-            result = asyncio.run(manager.reload_config())
-            assert result is False
+        assert summary["options_count"] == 2
+        assert summary["generated_options"] == ["-port=8211", "-queryport=27015"]
 
     def test_get_startup_options_summary(self, manager):
         """FS-10.6: Options summary returns dict."""
@@ -285,7 +301,7 @@ class TestProcessManager:
 
     def test_send_signal_not_running(self, manager):
         """FS-10.7: send_signal returns False when server not running."""
-        result = asyncio.run(manager.send_signal(signal.SIGHUP))
+        result = asyncio.run(manager.send_signal(signal.SIGTERM))
         assert result is False
 
     def test_send_signal_success(self, manager):
@@ -296,9 +312,9 @@ class TestProcessManager:
         manager.server_process = mock_process
 
         with patch("os.killpg") as mock_killpg:
-            result = asyncio.run(manager.send_signal(signal.SIGHUP))
+            result = asyncio.run(manager.send_signal(signal.SIGTERM))
             assert result is True
-            mock_killpg.assert_called_once_with(12345, signal.SIGHUP)
+            mock_killpg.assert_called_once_with(12345, signal.SIGTERM)
 
     def test_send_signal_process_lookup_error(self, manager):
         """FS-10.9: send_signal returns False on ProcessLookupError."""
@@ -308,25 +324,8 @@ class TestProcessManager:
         manager.server_process = mock_process
 
         with patch("os.killpg", side_effect=ProcessLookupError):
-            result = asyncio.run(manager.send_signal(signal.SIGHUP))
+            result = asyncio.run(manager.send_signal(signal.SIGTERM))
             assert result is False
-
-    def test_reload_config_not_running(self, manager):
-        """FS-10.10: reload_config returns False when server not running."""
-        result = asyncio.run(manager.reload_config())
-        assert result is False
-
-    def test_reload_config_success(self, manager):
-        """FS-10.11: reload_config sends SIGHUP to server."""
-        mock_process = MagicMock()
-        mock_process.pid = 12345
-        mock_process.poll.return_value = None
-        manager.server_process = mock_process
-
-        with patch("os.killpg") as mock_killpg:
-            result = asyncio.run(manager.reload_config())
-            assert result is True
-            mock_killpg.assert_called_once_with(12345, signal.SIGHUP)
 
     # ---- Pause / Resume tests ----
 
@@ -582,3 +581,164 @@ class TestProcessManagerEdgeCases:
                 result = await manager.stop_server(api_client=mock_api)
                 assert result is True
                 mock_kill.assert_called()
+
+
+class TestStopStartStateMachine:
+    """Stop state machine regression tests."""
+
+    @pytest.fixture
+    def manager(self, palworld_config, mock_logger):
+        return ProcessManager(palworld_config, mock_logger)
+
+    @pytest.mark.asyncio
+    async def test_start_waits_for_stop_and_handle_stays_until_stopped(self, manager, tmp_path):
+        (tmp_path / "PalServer.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        manager.server_path = tmp_path
+        manager.config.server_startup.startup_grace_seconds = 0.0
+
+        class FakeProc:
+            def __init__(self, pid):
+                self.pid = pid
+                self.alive = True
+
+            def poll(self):
+                return None if self.alive else 0
+
+            def wait(self, timeout=None):
+                self.alive = False
+                return 0
+
+        proc = FakeProc(5000)
+        manager.server_process = proc
+        created = []
+
+        def fake_popen(cmd, **kwargs):
+            new_proc = FakeProc(6000)
+            created.append(new_proc)
+            return new_proc
+
+        real_sleep = asyncio.sleep
+        stop_entered = asyncio.Event()
+        release_stop = asyncio.Event()
+        first_sleep = True
+
+        async def fake_sleep(delay):
+            nonlocal first_sleep
+            if first_sleep:
+                first_sleep = False
+                stop_entered.set()
+                await release_stop.wait()
+            else:
+                await real_sleep(0)
+
+        api = MagicMock()
+        api.announce_message = AsyncMock(return_value=True)
+        api.shutdown_server = AsyncMock(return_value=True)
+
+        with (
+            patch("src.managers.process_manager.subprocess.Popen", side_effect=fake_popen),
+            patch("src.managers.process_manager.asyncio.sleep", side_effect=fake_sleep),
+            patch("src.managers.process_manager.os.killpg", side_effect=lambda *a: None),
+        ):
+            stop_task = asyncio.create_task(manager.stop_server("bye", api_client=api))
+            await stop_entered.wait()
+            # The process handle must not be cleared before the process is dead.
+            assert manager.server_process is proc
+            assert manager.is_server_running() is True
+
+            start_task = asyncio.create_task(manager.start_server())
+            await real_sleep(0.05)
+            assert created == [], "start spawned a server while stop was in progress"
+
+            release_stop.set()
+            stop_result, start_result = await asyncio.gather(stop_task, start_task)
+
+        assert stop_result is True
+        assert start_result is True
+        assert len(created) == 1
+        assert manager.server_process is created[0]
+        assert manager.is_server_running() is True
+
+
+class TestChildEnvironment:
+    """Req 6: PalServer gets a minimal allowlisted environment."""
+
+    @pytest.fixture
+    def manager(self, palworld_config, mock_logger):
+        return ProcessManager(palworld_config, mock_logger)
+
+    def test_build_child_environment_allowlist_and_secret_filtering(self, manager, monkeypatch):
+        import os
+
+        sensitive = {
+            "ADMIN_PASSWORD": "admin-secret",
+            "SERVER_PASSWORD": "server-secret",
+            "RCON_PASSWORD": "rcon-secret",
+            "DISCORD_BOT_TOKEN": "discord-secret",
+            "DISCORD_WEBHOOK_URL": "https://discord.example/webhook",
+            "WEBHOOK_URL": "https://example.invalid/hook",
+            "API_TOKEN": "token-secret",
+            "SECRET_KEY": "secret-value",
+            "AWS_ACCESS_KEY_ID": "AKIAEXAMPLE",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret",
+            "GITHUB_TOKEN": "ghp_example",
+            "CI_JOB_TOKEN": "ci-secret",
+            "REST_API_PASSWORD": "rest-secret",
+        }
+        allowed = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": "/root",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "en_US.UTF-8",
+            "TZ": "UTC",
+            "FEX_ROOTFS": "/opt/fex",
+            "STEAM_COMPAT_DATA_PATH": "/steam",
+            "XDG_RUNTIME_DIR": "/run/user/0",
+            "TMPDIR": "/tmp",
+        }
+
+        monkeypatch.delenv("LC_ALL", raising=False)
+        for key, value in {**sensitive, **allowed}.items():
+            monkeypatch.setenv(key, value)
+
+        env = manager._build_child_environment()
+
+        for key, value in allowed.items():
+            assert env.get(key) == value, f"expected boot-critical env {key} to be preserved"
+        for key in sensitive:
+            assert key not in env, f"sensitive env {key} leaked to PalServer"
+        assert not any(
+            any(
+                token in key.upper() for token in ("PASSWORD", "SECRET", "TOKEN", "WEBHOOK", "AWS_")
+            )
+            for key in env
+        )
+
+    @pytest.mark.asyncio
+    async def test_start_server_passes_filtered_environment_to_popen(self, manager, monkeypatch):
+        import subprocess
+
+        monkeypatch.setenv("ADMIN_PASSWORD", "leak-me-not")
+        monkeypatch.setenv("DISCORD_TOKEN", "leak-me-not")
+        monkeypatch.setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
+        monkeypatch.setenv("FEX_ROOTFS", "/opt/fex")
+        monkeypatch.setenv("TZ", "UTC")
+        manager.config.server_startup.startup_grace_seconds = 0.0
+        server_executable = manager.server_path / "PalServer.sh"
+        server_executable.parent.mkdir(parents=True, exist_ok=True)
+        server_executable.write_text("#!/bin/sh\n")
+
+        fake_proc = MagicMock()
+        fake_proc.pid = 4242
+        fake_proc.poll.return_value = None
+
+        with patch.object(subprocess, "Popen", return_value=fake_proc) as mock_popen:
+            assert await manager.start_server() is True
+
+        _, kwargs = mock_popen.call_args
+        env = kwargs["env"]
+        assert env["PATH"] == "/usr/local/bin:/usr/bin:/bin"
+        assert env["FEX_ROOTFS"] == "/opt/fex"
+        assert env["TZ"] == "UTC"
+        assert "ADMIN_PASSWORD" not in env
+        assert "DISCORD_TOKEN" not in env

@@ -8,7 +8,7 @@ import re
 import types
 import yaml
 from pathlib import Path
-from typing import Any, Dict, Optional, Union, TypeVar, get_args, get_origin, get_type_hints
+from typing import Any, Dict, Optional, Union, TypeVar, cast, get_args, get_origin, get_type_hints
 from dataclasses import dataclass, field
 import dataclasses
 from typing import TYPE_CHECKING
@@ -50,6 +50,14 @@ if TYPE_CHECKING:
     from .palworld.main import PalworldConfig  # noqa: F401
 
 
+def _resolve_default_config_path() -> Path:
+    """Resolve default.yaml from the package first, then the repo checkout."""
+    package_default = Path(__file__).parent / "default.yaml"
+    if package_default.exists():
+        return package_default
+    return Path(__file__).parent.parent.parent / "config" / "default.yaml"
+
+
 class ConfigLoader(IConfigProvider):
     """Configuration loader class"""
 
@@ -58,8 +66,7 @@ class ConfigLoader(IConfigProvider):
     def __init__(self, config_path: Optional[Union[str, Path]] = None):
         """Initialize configuration loader"""
         if config_path is None:
-            current_dir = Path(__file__).parent.parent.parent
-            config_path = current_dir / "config" / "default.yaml"
+            config_path = _resolve_default_config_path()
 
         self.config_path = Path(config_path)
         self._raw_config: Dict[str, Any] = {}
@@ -92,8 +99,13 @@ class ConfigLoader(IConfigProvider):
         origin = get_origin(target_type)
         if origin in (Union, types.UnionType):
             union_types = get_args(target_type)
-            if value is None and type(None) in union_types:
-                return None
+            if value is None:
+                if type(None) in union_types:
+                    return None
+                raise ValueError(
+                    f"{field_path}: null is not allowed for non-optional field "
+                    f"(expected {target_type})"
+                )
             if isinstance(value, str) and str in union_types:
                 return value
 
@@ -113,7 +125,11 @@ class ConfigLoader(IConfigProvider):
             return value
 
         if value is None:
-            return None
+            type_name = getattr(target_type, "__name__", str(target_type))
+            raise ValueError(
+                f"{field_path}: null is not allowed for non-optional field "
+                f"(expected {type_name})"
+            )
 
         if target_type is str:
             return value if isinstance(value, str) else str(value)
@@ -194,6 +210,11 @@ class ConfigLoader(IConfigProvider):
         except yaml.YAMLError as e:
             raise yaml.YAMLError(f"YAML file parsing error: {e}")
 
+        if self._raw_config is None:
+            raise ValueError("Configuration root is null or empty; expected a mapping")
+        if not isinstance(self._raw_config, dict):
+            raise ValueError("Configuration root must be a mapping")
+
         self._processed_config = self._substitute_env_vars(self._raw_config)
         # Keep the substituted tree intact so field-aware conversion can decide
         # whether each string belongs to a string, numeric, boolean, or nested field.
@@ -212,13 +233,23 @@ class ConfigLoader(IConfigProvider):
         Values are converted according to each field's declared type, including
         nested dataclasses and typed containers.
         """
+        if section is None:
+            raise ValueError(
+                f"{field_prefix or dc_type.__name__}: section is null; expected a mapping"
+            )
+        if not isinstance(section, dict):
+            raise ValueError(
+                f"{field_prefix or dc_type.__name__}: expected a mapping, "
+                f"got {type(section).__name__}"
+            )
+
         kwargs = {}
         try:
             type_hints = get_type_hints(dc_type)
         except (NameError, TypeError):
             type_hints = {}
 
-        for f in dataclasses.fields(dc_type):
+        for f in dataclasses.fields(cast(Any, dc_type)):
             if f.name in section:
                 value = section[f.name]
                 field_path = ".".join(part for part in (field_prefix, f.name) if part)
@@ -317,6 +348,12 @@ class ConfigLoader(IConfigProvider):
         from .palworld.settings import PalworldSettings
 
         config_dict = self._processed_config
+        if config_dict is None:
+            raise ValueError("Configuration root is null; expected a mapping")
+        if not isinstance(config_dict, dict):
+            raise ValueError(
+                f"Configuration root must be a mapping, got {type(config_dict).__name__}"
+            )
 
         # --- Simple section-mapped configs ---
         simple_configs = [
@@ -338,28 +375,35 @@ class ConfigLoader(IConfigProvider):
         configs: dict = {}
         for section_key, dc_type in simple_configs:
             section = config_dict.get(section_key, {})
-            configs[section_key] = self._dict_to_dataclass(dc_type, section)
-            self._warn_unknown_keys(section_key, dc_type, section)
+            configs[section_key] = self._dict_to_dataclass(dc_type, section, section_key)
+            if isinstance(section, dict):
+                self._warn_unknown_keys(section_key, dc_type, section)
 
         # --- MonitoringConfig with nested IdleRestartConfig ---
         monitoring_section = config_dict.get("monitoring", {})
-        monitoring_config = self._dict_to_dataclass(MonitoringConfig, monitoring_section)
+        monitoring_config = self._dict_to_dataclass(
+            MonitoringConfig, monitoring_section, "monitoring"
+        )
 
         # --- DiscordConfig with nested events dict ---
-        discord_section = dict(config_dict.get("discord", {}))
-        if not discord_section.get("events"):
-            discord_section.pop("events", None)
-        discord_config = self._dict_to_dataclass(DiscordConfig, discord_section)
+        discord_section = config_dict.get("discord", {})
+        if isinstance(discord_section, dict):
+            discord_section = dict(discord_section)
+            if discord_section.get("events") == {}:
+                discord_section.pop("events", None)
+        discord_config = self._dict_to_dataclass(DiscordConfig, discord_section, "discord")
 
         # --- ConfigPaths with Path() wrapper ---
         paths_section = config_dict.get("paths", {})
-        paths_config = self._dict_to_dataclass(ConfigPaths, paths_section)
+        paths_config = self._dict_to_dataclass(ConfigPaths, paths_section, "paths")
 
         # --- PalworldSettings with CamelCase keys ---
         palworld_settings_dict = config_dict.get("palworld_settings", {})
-        palworld_settings_config = self._dict_to_dataclass(PalworldSettings, palworld_settings_dict)
+        palworld_settings_config = self._dict_to_dataclass(
+            PalworldSettings, palworld_settings_dict, "palworld_settings"
+        )
 
-        language = config_dict.get("language", "ko")
+        language = self._convert_value(config_dict.get("language", "ko"), str, "language")
 
         return PalworldConfig(
             server=configs["server"],
@@ -385,16 +429,38 @@ class ConfigLoader(IConfigProvider):
 
     def validate_config(self, config):
         """Validate configuration"""
-        from .palworld.main import PalworldConfig
 
-        if not (1024 <= config.server.port <= 65535):
-            raise ValueError(f"Invalid server port: {config.server.port}")
+        def validate_port(label: str, port: Any) -> None:
+            if isinstance(port, bool) or not isinstance(port, int) or not (1024 <= port <= 65535):
+                raise ValueError(f"Invalid {label}: {port}")
 
-        if not (1024 <= config.rest_api.port <= 65535):
-            raise ValueError(f"Invalid REST API port: {config.rest_api.port}")
+        def validate_positive(label: str, value: Any) -> None:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"Invalid {label}: {value} (must be > 0)")
 
-        if not (1 <= config.server.max_players <= 32):
+        validate_port("server port", config.server.port)
+        validate_port("REST API port", config.rest_api.port)
+        validate_port("RCON port", config.rcon.port)
+        validate_port("query port", config.server_startup.query_port)
+        validate_port("dashboard port", config.monitoring.dashboard_port)
+        validate_port("PublicPort", config.palworld_settings.PublicPort)
+        validate_port("RESTAPIPort", config.palworld_settings.RESTAPIPort)
+        validate_port("RCONPort", config.palworld_settings.RCONPort)
+
+        if (
+            isinstance(config.server.max_players, bool)
+            or not isinstance(config.server.max_players, int)
+            or not (1 <= config.server.max_players <= 32)
+        ):
             raise ValueError(f"Invalid max players count: {config.server.max_players}")
+
+        server_player_max_num = config.palworld_settings.ServerPlayerMaxNum
+        if (
+            isinstance(server_player_max_num, bool)
+            or not isinstance(server_player_max_num, int)
+            or not (1 <= server_player_max_num <= 32)
+        ):
+            raise ValueError(f"Invalid ServerPlayerMaxNum: {server_player_max_num}")
 
         valid_modes = ["logs", "prometheus", "both"]
         if config.monitoring.mode not in valid_modes:
@@ -407,19 +473,19 @@ class ConfigLoader(IConfigProvider):
         if config.server_startup.log_format not in valid_log_formats:
             raise ValueError(f"Invalid log format: {config.server_startup.log_format}")
 
-        if not (1024 <= config.server_startup.query_port <= 65535):
-            raise ValueError(f"Invalid query port: {config.server_startup.query_port}")
+        worker_threads = config.server_startup.worker_threads_count
+        if (
+            isinstance(worker_threads, bool)
+            or not isinstance(worker_threads, int)
+            or worker_threads < 0
+        ):
+            raise ValueError(f"Invalid worker threads count: {worker_threads}")
 
-        if config.server_startup.worker_threads_count < 0:
-            raise ValueError(
-                f"Invalid worker threads count: {config.server_startup.worker_threads_count}"
-            )
-
-        if config.server_startup.startup_grace_seconds <= 0:
-            raise ValueError(
-                f"Invalid startup_grace_seconds: {config.server_startup.startup_grace_seconds}"
-                " (must be > 0)"
-            )
+        validate_positive("startup_grace_seconds", config.server_startup.startup_grace_seconds)
+        validate_positive("metrics_interval", config.monitoring.metrics_interval)
+        validate_positive("idle_minutes", config.monitoring.idle_restart.idle_minutes)
+        validate_positive("backup interval_seconds", config.backup.interval_seconds)
+        validate_positive("backup cleanup_interval", config.backup.cleanup_interval)
 
         valid_languages = ["ko", "en", "ja"]
         if config.language not in valid_languages:

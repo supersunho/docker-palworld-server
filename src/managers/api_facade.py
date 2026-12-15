@@ -122,6 +122,7 @@ class ServerAPIFacade(IServerAPI):
         """Get server information via REST API"""
         if not self._is_rest_available():
             return None
+        assert self._rest is not None
         try:
             return await self._rest.get_server_info()
         except Exception as e:
@@ -132,6 +133,7 @@ class ServerAPIFacade(IServerAPI):
         """Get online player list via REST API"""
         if not self._is_rest_available():
             return None
+        assert self._rest is not None
         try:
             return await self._rest.get_players()
         except Exception as e:
@@ -142,6 +144,7 @@ class ServerAPIFacade(IServerAPI):
         """Get server settings via REST API"""
         if not self._is_rest_available():
             return None
+        assert self._rest is not None
         try:
             return await self._rest.get_server_settings()
         except Exception as e:
@@ -152,6 +155,7 @@ class ServerAPIFacade(IServerAPI):
         """Get server metrics via REST API"""
         if not self._is_rest_available():
             return None
+        assert self._rest is not None
         try:
             return await self._rest.get_server_metrics()
         except Exception as e:
@@ -162,6 +166,7 @@ class ServerAPIFacade(IServerAPI):
         """Announce message to all players via REST API"""
         if not self._is_rest_available():
             return False
+        assert self._rest is not None
         try:
             return await self._rest.announce_message(message)
         except Exception as e:
@@ -172,6 +177,7 @@ class ServerAPIFacade(IServerAPI):
         """Kick player from server via REST API"""
         if not self._is_rest_available():
             return False
+        assert self._rest is not None
         try:
             return await self._rest.kick_player(player_uid, message)
         except Exception as e:
@@ -182,6 +188,7 @@ class ServerAPIFacade(IServerAPI):
         """Ban player from server via REST API"""
         if not self._is_rest_available():
             return False
+        assert self._rest is not None
         try:
             return await self._rest.ban_player(player_uid, message)
         except Exception as e:
@@ -192,6 +199,7 @@ class ServerAPIFacade(IServerAPI):
         """Unban player from server via REST API"""
         if not self._is_rest_available():
             return False
+        assert self._rest is not None
         try:
             return await self._rest.unban_player(player_uid)
         except Exception as e:
@@ -202,6 +210,7 @@ class ServerAPIFacade(IServerAPI):
         """Save world data via REST API"""
         if not self._is_rest_available():
             return False
+        assert self._rest is not None
         try:
             return await self._rest.save_world()
         except Exception as e:
@@ -214,6 +223,7 @@ class ServerAPIFacade(IServerAPI):
         """Shutdown server gracefully via REST API"""
         if not self._is_rest_available():
             return False
+        assert self._rest is not None
         try:
             return await self._rest.shutdown_server(waittime, message)
         except Exception as e:
@@ -226,6 +236,7 @@ class ServerAPIFacade(IServerAPI):
         """Get server information via RCON"""
         if not self._is_rcon_available():
             return None
+        assert self._rcon is not None
         try:
             return await self._rcon.get_server_info()
         except Exception as e:
@@ -236,6 +247,7 @@ class ServerAPIFacade(IServerAPI):
         """Get online player list via RCON"""
         if not self._is_rcon_available():
             return None
+        assert self._rcon is not None
         try:
             return await self._rcon.get_players()
         except Exception as e:
@@ -246,6 +258,7 @@ class ServerAPIFacade(IServerAPI):
         """Announce message to all players via RCON"""
         if not self._is_rcon_available():
             return False
+        assert self._rcon is not None
         try:
             return await self._rcon.announce_message(message)
         except Exception as e:
@@ -256,6 +269,7 @@ class ServerAPIFacade(IServerAPI):
         """Kick player from server via RCON"""
         if not self._is_rcon_available():
             return False
+        assert self._rcon is not None
         try:
             return await self._rcon.kick_player(player_name)
         except Exception as e:
@@ -266,6 +280,7 @@ class ServerAPIFacade(IServerAPI):
         """Ban player from server via RCON"""
         if not self._is_rcon_available():
             return False
+        assert self._rcon is not None
         try:
             return await self._rcon.ban_player(player_name)
         except Exception as e:
@@ -276,6 +291,7 @@ class ServerAPIFacade(IServerAPI):
         """Save world data via RCON"""
         if not self._is_rcon_available():
             return False
+        assert self._rcon is not None
         try:
             return await self._rcon.save_world()
         except Exception as e:
@@ -288,6 +304,7 @@ class ServerAPIFacade(IServerAPI):
         """Shutdown server gracefully via RCON"""
         if not self._is_rcon_available():
             return False
+        assert self._rcon is not None
         try:
             return await self._rcon.shutdown_server(waittime, message)
         except Exception as e:
@@ -298,6 +315,7 @@ class ServerAPIFacade(IServerAPI):
         """Execute custom RCON command"""
         if not self._is_rcon_available():
             return None
+        assert self._rcon is not None
         try:
             return await self._rcon.execute_custom_command(command, *args)
         except Exception as e:
@@ -309,6 +327,7 @@ class ServerAPIFacade(IServerAPI):
     async def get_server_info(self) -> Optional[ServerInfo]:
         """Get server information using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 rest_info = await self._rest.get_server_info()
                 if rest_info:
@@ -325,6 +344,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API get_server_info error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 rcon_result = await self._rcon.get_server_info()
                 if rcon_result:
@@ -337,6 +357,7 @@ class ServerAPIFacade(IServerAPI):
     async def get_players(self) -> Optional[List[Dict[str, Any]]]:
         """Get online player list using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 players = await self._rest.get_players()
                 if players is not None:
@@ -345,6 +366,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API get_players error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 rcon_result = await self._rcon.get_players()
                 if rcon_result:
@@ -382,6 +404,7 @@ class ServerAPIFacade(IServerAPI):
     async def announce(self, message: str) -> bool:
         """Announce message using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 if await self._rest.announce_message(message):
                     return True
@@ -389,6 +412,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API announce error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 return await self._rcon.announce_message(message)
             except Exception as e:
@@ -403,6 +427,7 @@ class ServerAPIFacade(IServerAPI):
     async def save_world(self) -> bool:
         """Save world data using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 if await self._rest.save_world():
                     return True
@@ -410,6 +435,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API save_world error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 return await self._rcon.save_world()
             except Exception as e:
@@ -424,6 +450,7 @@ class ServerAPIFacade(IServerAPI):
     async def get_server_settings(self) -> Optional[Dict[str, Any]]:
         """Get server settings using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 settings = await self._rest.get_server_settings()
                 if settings:
@@ -432,6 +459,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API get_server_settings error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 rcon_result = await self._rcon.get_server_settings()
                 if rcon_result:
@@ -444,6 +472,7 @@ class ServerAPIFacade(IServerAPI):
     async def kick_player(self, player_identifier: str, message: str = "") -> bool:
         """Kick player using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 if await self._rest.kick_player(player_identifier, message):
                     return True
@@ -451,6 +480,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API kick_player error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 return await self._rcon.kick_player(player_identifier)
             except Exception as e:
@@ -461,6 +491,7 @@ class ServerAPIFacade(IServerAPI):
     async def ban_player(self, player_identifier: str, message: str = "") -> bool:
         """Ban player using available API (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 if await self._rest.ban_player(player_identifier, message):
                     return True
@@ -468,6 +499,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API ban_player error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 return await self._rcon.ban_player(player_identifier)
             except Exception as e:
@@ -478,6 +510,7 @@ class ServerAPIFacade(IServerAPI):
     async def unban_player(self, player_identifier: str) -> bool:
         """Unban player (REST API only)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 return await self._rest.unban_player(player_identifier)
             except Exception as e:
@@ -487,6 +520,7 @@ class ServerAPIFacade(IServerAPI):
     async def shutdown_server(self, waittime: int = 1, message: str = "Server shutdown") -> bool:
         """Shutdown server gracefully (REST first, then RCON)"""
         if self._is_rest_available():
+            assert self._rest is not None
             try:
                 if await self._rest.shutdown_server(waittime, message):
                     return True
@@ -494,6 +528,7 @@ class ServerAPIFacade(IServerAPI):
                 self.logger.error(f"REST API shutdown_server error: {e}")
 
         if self._is_rcon_available():
+            assert self._rcon is not None
             try:
                 return await self._rcon.shutdown_server(waittime, message)
             except Exception as e:

@@ -8,7 +8,7 @@ import asyncio
 import ssl
 import aiohttp
 import time
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Any
 
 from ..config_loader import PalworldConfig
 from ..logging_setup import log_api_call
@@ -108,7 +108,7 @@ class RestAPIClient:
 
         url = f"{self.base_url}{endpoint}"
 
-        kwargs = {"method": method, "url": url}
+        kwargs: Dict[str, Any] = {"method": method, "url": url}
 
         if data is not None:
             kwargs["json"] = data

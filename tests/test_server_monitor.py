@@ -260,9 +260,7 @@ class TestMonitoringLoop:
 
         async def finish_after_first():
             monitor._shutdown_event.set()
-            return ServerStatus(
-                is_running=True, pid=1, uptime=60, player_count=2, last_check=0
-            )
+            return ServerStatus(is_running=True, pid=1, uptime=60, player_count=2, last_check=0)
 
         monitor._get_server_status = finish_after_first
         await monitor._monitoring_loop()
@@ -278,9 +276,7 @@ class TestMonitoringLoop:
 
         async def finish():
             monitor._shutdown_event.set()
-            return ServerStatus(
-                is_running=True, pid=1, uptime=60, player_count=0, last_check=0
-            )
+            return ServerStatus(is_running=True, pid=1, uptime=60, player_count=0, last_check=0)
 
         monitor._get_server_status = finish
         await monitor._monitoring_loop()
@@ -296,9 +292,7 @@ class TestMonitoringLoop:
 
         async def finish():
             monitor._shutdown_event.set()
-            return ServerStatus(
-                is_running=True, pid=1, uptime=60, player_count=0, last_check=0
-            )
+            return ServerStatus(is_running=True, pid=1, uptime=60, player_count=0, last_check=0)
 
         monitor._get_server_status = finish
         await monitor._monitoring_loop()
@@ -315,9 +309,7 @@ class TestMonitoringLoop:
             if call_n == 1:
                 raise RuntimeError("transient")
             monitor._shutdown_event.set()
-            return ServerStatus(
-                is_running=True, pid=1, uptime=60, player_count=0, last_check=0
-            )
+            return ServerStatus(is_running=True, pid=1, uptime=60, player_count=0, last_check=0)
 
         monitor._get_server_status = fail_then_ok
         await monitor._monitoring_loop()
@@ -333,9 +325,7 @@ class TestMonitoringLoop:
             n += 1
             if n >= 6:
                 monitor._shutdown_event.set()
-            return ServerStatus(
-                is_running=True, pid=1, uptime=60, player_count=0, last_check=0
-            )
+            return ServerStatus(is_running=True, pid=1, uptime=60, player_count=0, last_check=0)
 
         monitor._get_server_status = count_and_finish
         with __import__("unittest.mock", fromlist=["patch"]).patch.object(
@@ -362,11 +352,11 @@ class TestGetServerStatus:
     async def test_running_with_players(self, monitor):
         """Lines 208-226: normal status with player list."""
         monitor.process_manager.get_server_status.return_value = {
-            "running": True, "pid": 12345, "uptime": 3600,
+            "running": True,
+            "pid": 12345,
+            "uptime": 3600,
         }
-        monitor.api_manager.api_get_players = AsyncMock(
-            return_value=[{"name": "A"}, {"name": "B"}]
-        )
+        monitor.api_manager.api_get_players = AsyncMock(return_value=[{"name": "A"}, {"name": "B"}])
         s = await monitor._get_server_status()
         assert s.is_running is True
         assert s.pid == 12345
@@ -376,7 +366,9 @@ class TestGetServerStatus:
     async def test_not_running(self, monitor):
         """Server stopped — player_count stays 0."""
         monitor.process_manager.get_server_status.return_value = {
-            "running": False, "pid": None, "uptime": 0,
+            "running": False,
+            "pid": None,
+            "uptime": 0,
         }
         monitor.api_manager.api_get_players = AsyncMock(return_value=[])
         s = await monitor._get_server_status()
@@ -387,7 +379,9 @@ class TestGetServerStatus:
     async def test_player_api_exception(self, monitor):
         """Lines 218-219: player count defaults to 0 on exception."""
         monitor.process_manager.get_server_status.return_value = {
-            "running": True, "pid": 1, "uptime": 60,
+            "running": True,
+            "pid": 1,
+            "uptime": 60,
         }
         monitor.api_manager.api_get_players = AsyncMock(side_effect=Exception("down"))
         s = await monitor._get_server_status()
@@ -397,7 +391,9 @@ class TestGetServerStatus:
     async def test_player_count_not_list(self, monitor):
         """Lines 216-217: non-list response keeps count at 0."""
         monitor.process_manager.get_server_status.return_value = {
-            "running": True, "pid": 1, "uptime": 60,
+            "running": True,
+            "pid": 1,
+            "uptime": 60,
         }
         monitor.api_manager.api_get_players = AsyncMock(return_value="unexpected")
         s = await monitor._get_server_status()
@@ -606,7 +602,9 @@ class TestTriggerEventCallbacks:
         monitor.add_event_callback(ServerEventType.STATUS_CHANGED, cb2)
         ev = ServerEvent(
             event_type=ServerEventType.STATUS_CHANGED,
-            message="x", details={}, timestamp=_t.time(),
+            message="x",
+            details={},
+            timestamp=_t.time(),
         )
         await monitor._trigger_event_callbacks(ev)
         cb1.assert_awaited_once_with(ev)
@@ -623,7 +621,9 @@ class TestTriggerEventCallbacks:
         monitor.add_event_callback(ServerEventType.STATUS_CHANGED, good)
         ev = ServerEvent(
             event_type=ServerEventType.STATUS_CHANGED,
-            message="x", details={}, timestamp=_t.time(),
+            message="x",
+            details={},
+            timestamp=_t.time(),
         )
         await monitor._trigger_event_callbacks(ev)
         good.assert_awaited_once_with(ev)
@@ -635,6 +635,8 @@ class TestTriggerEventCallbacks:
 
         ev = ServerEvent(
             event_type=ServerEventType.STATUS_CHANGED,
-            message="x", details={}, timestamp=_t.time(),
+            message="x",
+            details={},
+            timestamp=_t.time(),
         )
         await monitor._trigger_event_callbacks(ev)
